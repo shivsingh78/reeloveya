@@ -1,0 +1,87 @@
+/** Needs PostgreSQL: TEST_DATABASE_URL=postgres://user:pass@127.0.0.1:port/postgres npm run test:db */
+import { after, test } from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import pg from "pg";
+import { tempData, until } from "./unit/helpers";
+
+const admin = process.env.TEST_DATABASE_URL;
+if (!admin) throw new Error("Set TEST_DATABASE_URL to run the database tests");
+const dir = tempData("db");
+const name = `rv_test_${Date.now()}`;
+const url = Object.assign(new URL(admin), { pathname: `/${name}` }).href;
+
+const sql = async (statement: string) => { const c = new pg.Client(admin); await c.connect(); await c.query(statement); await c.end(); };
+await sql(`CREATE DATABASE ${name}`);
+
+const { postgresRepository } = await import("../lib/db/postgres");
+const { seed } = await import("../lib/db/seed");
+const { createScript, editScript, transition } = await import("../lib/scripts");
+const { repo } = await import("../lib/store");
+const { stopJobs } = await import("../lib/jobs/queue");
+const { enqueueRender, reconcile } = await import("../lib/render/queue");
+
+after(async () => {
+  await stopJobs(); await repo.close();
+  await sql(`DROP DATABASE ${name} WITH (FORCE)`);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("migrations apply twice and existing JSON data imports without loss", async () => {
+  const source = seed();
+  writeFileSync(path.join(dir, "db.json"), JSON.stringify(source));
+  const pgRepo = postgresRepository(url);
+  await pgRepo.migrate(); await pgRepo.migrate();
+  await pgRepo.close();
+  const env = { ...process.env, DATABASE_URL: url };
+  const run = () => new Promise<string>(resolve => {
+    let out = "";
+    const child = spawn("node_modules/.bin/tsx", ["scripts/db.ts", "--import"], { env });
+    child.stdout.on("data", d => (out += d)); child.stderr.on("data", d => (out += d));
+    child.on("close", () => resolve(out));
+  });
+  assert.match(await run(), /Imported 0 scripts, \d+ posts/);
+  assert.match(await run(), /already has data/);
+  process.env.DATABASE_URL = url;
+  const db = await repo.read();
+  assert.deepEqual(db.insights.map(i => i.id), source.insights.map(i => i.id));
+});
+
+test("scripts, versions and approvals persist; concurrent writes do not lose data", async () => {
+  const s = await createScript({ topic: "Database", language: "hindi", duration: 15 });
+  await editScript(s.id, { ...s.content, hook: "दूसरा हुक" }, 1);
+  await transition(s.id, "submit", 2, "e@test");
+  await transition(s.id, "approve", 2, "a@test");
+  await Promise.all(Array.from({ length: 12 }, (_, i) => createScript({ topic: `Parallel ${i}`, language: "english", duration: 10 })));
+  await repo.close();
+  const db = await repo.read(); // fresh connection pool
+  const saved = db.scripts.find(x => x.id === s.id)!;
+  assert.equal(saved.status, "APPROVED");
+  assert.equal(saved.history.length, 1);
+  assert.equal(saved.content.hook, "दूसरा हुक");
+  assert.equal(db.scripts.length, 13);
+  assert.deepEqual(db.audit.map(a => a.actor), ["e@test", "a@test"]);
+  const c = new pg.Client(url); await c.connect();
+  const rows = (await c.query("select (select count(*) from script_versions) v, (select count(*) from approvals) a")).rows[0];
+  await c.end();
+  assert.deepEqual([Number(rows.v), Number(rows.a)], [1, 2]);
+});
+
+test("a render survives its process being killed, and is not duplicated", { timeout: 300_000 }, async () => {
+  const s = await createScript({ topic: "Crash recovery", language: "english", duration: 10 });
+  await transition(s.id, "submit", 1); await transition(s.id, "approve", 1);
+  const child = spawn("node_modules/.bin/tsx", ["tests/db-worker.ts", s.id], { env: { ...process.env, DATABASE_URL: url }, detached: true, stdio: "inherit" });
+  const job = async () => (await repo.read()).renders.find(r => r.scriptId === s.id);
+  assert.ok(await until(async () => (await job())?.status === "rendering", 400), "child never started rendering");
+  process.kill(-child.pid!, "SIGKILL"); // only the process group this test started
+  const id = (await job())!.id;
+  assert.equal((await enqueueRender(s.id)).id, id);
+  await reconcile();
+  assert.ok(await until(async () => ["completed", "failed"].includes((await job())!.status), 4800), "job was not recovered");
+  const done = (await job())!;
+  assert.equal(done.status, "completed", done.error);
+  assert.equal(done.attempts, 2);
+  assert.equal((await repo.read()).renders.length, 1);
+});
