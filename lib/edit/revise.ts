@@ -404,7 +404,15 @@ function settle(body: PlanBody) {
     c.transition = d >= 0.1 ? { type: "crossfade", duration: d } : { type: "cut", duration: 0 };
   });
   // Lines that came straight from the transcript are cut to the short ones an edit shows.
-  if (body.stage === "edit") for (const c of body.clips) c.captions = c.captions.flatMap(q => { const p = phrases([q]); return p.length > 1 ? p.map(x => ({ ...x, key: keyword(x.text) })) : [q]; });
+  if (body.stage === "edit") for (const c of body.clips) c.captions = c.captions.flatMap(q => { const p = phrases([q]); return p.length > 1 ? p.map(x => ({ ...x, key: keyword(x.text) })) : [q]; }).reduce<Clip["captions"]>((all, q) => {
+    // A last word too short to read joins the line before it.
+    const before = all.at(-1);
+    if (before?.words && q.words && (q.end - q.start) / (c.speed ?? 1) < 0.35 && q.words.length <= 3 && before.words.length <= 5 && q.start - before.end < 0.3) {
+      const text = `${before.text} ${q.text}`;
+      if (text.length <= 36) { all[all.length - 1] = { ...before, end: q.end, text, words: [...before.words, ...q.words] }; return all; }
+    }
+    return [...all, q];
+  }, []);
   body.sources = [...new Set(body.clips.map(c => c.mediaId))];
   body.removed = body.removed.slice(-500);
 }

@@ -200,3 +200,13 @@ test("zoom keyframes keep their place in the footage when the clip is cut", asyn
   assert.ok(Math.abs(at(a, a.end - a.start) - 1.5) < 0.001 && Math.abs(at(b, 0) - 1.5) < 0.001);
   assert.equal(at(b, 6), 2);
 });
+
+test("a last word too short to read joins the line before it, and no word is lost", async () => {
+  const id = await project();
+  await repo.update(db => { const c = db.editPlans.find(p => p.projectId === id)!.clips[0], q = c.captions.at(-1)!, w = q.words!.at(-1)!; q.end = w.start + 0.1; w.end = q.end; });
+  await go(id, 1, { op: "captions", enabled: true });
+  const cues = (await plan(id, 2)).clips[0].captions;
+  assert.equal(cues.map(q => q.text).join(" "), said.join(" "));
+  assert.equal(cues.at(-1)!.text, cues.at(-1)!.words!.map(w => w.word).join(" "));
+  assert.ok(cues.at(-1)!.text.endsWith("in the shade"));
+});
