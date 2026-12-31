@@ -96,5 +96,7 @@ export async function runTask<T extends Task>(
       }
     }
   }
-  throw new AppError(`${lastError.replace(/\.$/, "")}. Nothing was saved.`, 502);
+  // The editor carries on with rules when the model fails, so there something is saved.
+  const carriesOn = task === "editplan" || task === "storyboard" || task === "agent";
+  throw new AppError(`${lastError.replace(/\.$/, "")}.${carriesOn ? "" : " Nothing was saved."}`, 502);
 }

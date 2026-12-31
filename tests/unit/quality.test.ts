@@ -174,7 +174,7 @@ test("the review reports blank panels, repeated pictures and scenes rules made, 
   const found = codes(body, { calls: 1, asked: 6, accepted: 5, retried: 0, failures: [], fallback: [{ scene: 2, why: "x" }] });
   for (const want of ["3:blank-panel", "3:repeated-picture", "2:rule-made"]) assert.ok(found.includes(want), `${want} in ${found}`);
   assert.ok(!found.includes("1:blank-panel"));
-  assert.ok(critique({ ...rough }, { ...m, duration: 24, panels: [] }, sources).every(f => ["length", "sync", "loudness", "clipping", "black", "frozen"].includes(f.code)));
+  assert.ok(critique({ ...rough }, { ...m, duration: 24, panels: [] }, sources).every(f => ["length", "sync", "loudness", "clipping", "black", "frozen", "stray-clip", "shown-small"].includes(f.code)));
 });
 
 test("captions leave the middle of the frame to graphics that sit there, and long text gets smaller", () => {
@@ -184,4 +184,70 @@ test("captions leave the middle of the frame to graphics that sit there, and lon
   assert.equal(captionPlace(scene("talk", "full"), "middle"), "middle");
   assert.equal(fit("Soil", 60, 900, 2), 60);
   assert.ok(fit("A".repeat(40), 60, 900, 1) < 40);
+});
+
+// Seen in the first live run on the owner's own project.
+const { pictureOld } = await import("../../lib/edit/jobs");
+const { refine } = await import("../../lib/edit/select");
+const { makePlan } = await import("../../lib/edit/plan");
+const { ollamaProvider } = await import("../../lib/ai/ollama");
+
+test("an analysis from before faces and pauses were measured counts as out of date", () => {
+  const old: any = { ...analysis }, looked = { ...analysis, pauses: [], subjectNote: "No face was found consistently." };
+  assert.ok(pictureOld(old, media));
+  assert.ok(pictureOld({ ...old, pauses: [] }, media), "no face and no reason why");
+  assert.ok(pictureOld({ ...old, subject: { cx: 0.5, cy: 0.4, size: 0.1 } }, media), "pauses were not measured");
+  assert.ok(!pictureOld(looked, media));
+  assert.ok(!pictureOld(old, { ...media, role: "reference" }));
+});
+
+test("a wordless moment left beside a cut is removed, and the words around it are not", () => {
+  // Nobody speaks until 0.7 s, then a take is abandoned and begun again.
+  const take = "check the soil in every pot today please", again = cue(`${take} and ${take} and water it well`, 0.7);
+  const a: any = { ...analysis, transcript: { status: "done", detail: "", segments: [again] } };
+  const { units, dropped } = refine([{ id: "s1", mediaId: "m", start: 0, end: 12, text: again.text }], [{ media, analysis: a }]);
+  assert.deepEqual(dropped.sort((x, y) => x.start - y.start).map(d => [d.start < 0.1, d.reason]), [[true, "silence"], [false, "false start"]]);
+  assert.match(units.map(u => u.text).join(" "), /^check the soil in every pot today please and water it well$/);
+  // Without words to go by, or without a cut, a short start is left alone.
+  assert.equal(refine([{ id: "s1", mediaId: "m", start: 0, end: 4, text: "" }], [{ media, analysis }]).units[0].start, 0);
+});
+
+test("the model is not asked which parts to keep unless there is a length to reach, and a bad list costs no second call", async () => {
+  const style = { captionPosition: "top", captionSize: "large", transition: "cut", zoom: "slow", rationale: "Calm pace" };
+  const run = async (keep: string[], brief: object) => {
+    const users: string[] = [];
+    process.env.AI_PROVIDER = "ollama";
+    const plan = await makePlan({ projectId: "p", aspect: "9:16", sources: [{ media, analysis: { ...analysis, pauses: LINES.slice(1).map((_, i) => [i * 4 + 3.4, i * 4 + 4] as [number, number]) } }], refs: [], brief },
+      { name: "stand-in", complete: async (r: any) => { users.push(r.user); return { text: JSON.stringify({ keep, ...style }), inputTokens: 1, outputTokens: 1 }; } } as any);
+    return { plan, users, seconds: plan.clips.reduce((n, c) => n + c.end - c.start, 0) };
+  };
+  const free = await run(["s99", "s99"], {}), whole = await run([], {});
+  assert.equal(free.users.length, 1);
+  assert.ok(!free.users[0].includes('"id":"s1"') && free.users[0].includes("Return keep as []"));
+  assert.deepEqual([free.plan.planner.source, free.plan.ai!.failures.length, free.seconds], ["ollama", 0, whole.seconds]);
+  const target = await run(["s99", "s1", "s1"], { targetSec: 22 });
+  assert.equal(target.users.length, 1);
+  assert.equal(target.plan.planner.source, "ollama");
+  assert.match(target.plan.limitations[0], /choice of what to keep was not usable/);
+  assert.equal(target.plan.captions.size, "large", "its style choices are still used");
+});
+
+test("the review sees a stray wordless clip and a speaker shown small, in a rough cut too", () => {
+  const plan: any = { ...rough, clips: [{ ...rough.clips[0], id: "c1", end: 0.15, captions: [] }, { ...rough.clips[0], id: "c2", start: 0.2, framing: "fit" }] };
+  const found = critique(plan, { duration: 23.95, video: 23.95, audio: 23.95, black: [], frozen: [] } as any, sources);
+  assert.deepEqual(found.map(f => [f.scene, f.code, f.op?.op]), [[1, "stray-clip", "removeClips"], [2, "shown-small", undefined]]);
+  const known = [{ media, analysis: { ...analysis, subject: { cx: 0.5, cy: 0.4, size: 0.1 } } }];
+  assert.ok(!critique({ ...plan, clips: [plan.clips[1]] }, { duration: 23.8, video: 23.8, audio: 23.8, black: [], frozen: [] } as any, known).length, "the person asked for the whole picture");
+});
+
+test("a slow model is reported as slow, by name, and never as 'not running'", async () => {
+  const { createServer } = await import("node:http");
+  const server = createServer(() => {}); // accepts the request and never answers
+  await new Promise<void>(r => server.listen(0, "127.0.0.1", r));
+  const at = (baseUrl: string, fetcher?: any) => ollamaProvider({ baseUrl, model: "big", timeoutSec: 1, numCtx: 2048 }, fetcher).complete({ model: "big", system: "", user: "", schemaName: "x", schema: {}, maxOutputTokens: 10 } as any);
+  const url = `http://127.0.0.1:${(server.address() as any).port}`;
+  await assert.rejects(at(url), /took longer than 1 seconds with big.*smaller one/);
+  await assert.rejects(at(url, async () => { throw Object.assign(new TypeError("fetch failed"), { cause: { code: "UND_ERR_HEADERS_TIMEOUT" } }); }), /took longer than/);
+  server.closeAllConnections(); await new Promise(r => server.close(r));
+  await assert.rejects(at(url), /not running/);
 });

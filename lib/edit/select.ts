@@ -112,9 +112,13 @@ export function refine(segments: Segment[], sources: Source[]): { units: Segment
     const retaken = again.get(u.mediaId)!.map(([s, e]) => ({ mediaId: u.mediaId, start: round(Math.max(u.start, s)), end: round(Math.min(u.end, e)), reason: "false start" as const })).filter(d => d.end - d.start >= 0.12);
     const cuts = [...inside(u, by.get(u.mediaId)!).filter(c => !retaken.some(r => c.start < r.end && c.end > r.start)), ...retaken].sort((a, b) => a.start - b.start);
     dropped.push(...cuts);
+    const heard = by.get(u.mediaId)!.transcript.segments.some(t => t.words.length);
     let from = u.start;
     for (const c of [...cuts, { start: u.end, end: u.end }]) {
-      if (c.start - from >= 0.3) units.push({ ...u, start: from, end: c.start, text: textOf(by.get(u.mediaId)!, from, c.start) });
+      // Beside a cut, a moment without words is what the cut left over, not something to show.
+      const stray = cuts.length > 0 && heard && c.start - from < 1 && !wordsIn(by.get(u.mediaId)!, from, c.start).length;
+      if (stray && c.start - from >= 0.05) dropped.push({ mediaId: u.mediaId, start: from, end: c.start, reason: "silence" });
+      else if (c.start - from >= 0.3) units.push({ ...u, start: from, end: c.start, text: textOf(by.get(u.mediaId)!, from, c.start) });
       from = Math.max(from, c.end);
     }
   });

@@ -109,7 +109,8 @@ const patch = (id: string, p: Partial<EditJob>) => repo.update(db => {
   if (j) Object.assign(j, p);
 });
 
-async function analyzeMedia(m: EditMedia, note: (t: string) => Promise<unknown>, hearing: Hearing): Promise<MediaAnalysis> {
+/** `heard` is a transcript that is still right for this project, so the words are not heard again. */
+async function analyzeMedia(m: EditMedia, note: (t: string) => Promise<unknown>, hearing: Hearing, heard?: MediaAnalysis["transcript"]): Promise<MediaAnalysis> {
   const file = mediaPath(m), frames = path.join(projectDir(m.projectId), "frames"), work = path.join(projectDir(m.projectId), "work", `analysis-${m.id}`);
   for (const d of [frames, work]) mkdirSync(d, { recursive: true });
   try {
@@ -133,8 +134,8 @@ async function analyzeMedia(m: EditMedia, note: (t: string) => Promise<unknown>,
       if (existsSync(path.join(frames, name))) shots.push({ t: Math.round(t * 100) / 100, file: name });
     }
     const found = m.role === "raw" ? await findSubject(file, m.probe.duration, work) : {};
-    await note(`Transcribing ${m.name}`);
-    const transcript = await speech(m, silences, work, hearing);
+    if (!heard) await note(`Transcribing ${m.name}`);
+    const transcript = heard ?? await speech(m, silences, work, hearing);
     return { id: m.id, projectId: m.projectId, mediaId: m.id, sha256: m.sha256, createdAt: now(), scenes, silences, pauses, quality, fades, frames: shots, transcript, visual: "unavailable", ...found };
   } finally { rmSync(work, { recursive: true, force: true }); }
 }
@@ -152,10 +153,15 @@ export function speechStale(a: MediaAnalysis, { language, names }: Hearing): boo
   return t.status === "unavailable" || t.status === "failed" || (t.language ?? "") !== language || (t.vocabulary ?? "") !== names.join(", ")
     || (!!t.model && t.model !== config().edit.transcribeModel) || t.version !== TRANSCRIBER;
 }
-const faceStale = (a: MediaAnalysis) => !!config().edit.transcribePython && /^Face detection failed|^OpenCV/.test(a.subjectNote ?? "");
+const faceStale = (a: MediaAnalysis) => !!config().edit.transcribePython && /^Face detection failed|^OpenCV|not configured/.test(a.subjectNote ?? "");
+/** Made before pauses were measured or faces were looked for. Such an analysis says nothing about either, which must not
+ *  be read as "no pauses" and "no face": the speaker would be shown small and the lead-in would be kept. */
+export const pictureOld = (a: MediaAnalysis, m: Pick<EditMedia, "role" | "probe">) =>
+  m.role === "raw" && ((m.probe.hasAudio && !a.pauses) || (!!config().edit.transcribePython && !a.subject && !a.subjectNote));
 
-/** Repeats only the stages that failed; scenes, silences and quality are kept. */
+/** Repeats only the stages that failed or are out of date. */
 async function refresh(m: EditMedia, a: MediaAnalysis, note: (t: string) => Promise<unknown>, hearing: Hearing): Promise<MediaAnalysis> {
+  if (pictureOld(a, m)) return analyzeMedia(m, note, hearing, speechStale(a, hearing) ? undefined : a.transcript);
   const work = path.join(projectDir(m.projectId), "work", `analysis-${m.id}`);
   mkdirSync(work, { recursive: true });
   try {
@@ -175,12 +181,12 @@ async function runAnalysis(job: EditJob, note: (t: string) => Promise<unknown>) 
   // B-roll is only shown, never cut up or transcribed, so it needs no analysis.
   for (const m of db.editMedia.filter(x => x.projectId === job.projectId && x.role !== "broll")) {
     let result = db.editAnalyses.find(a => a.mediaId === m.id);
-    const usable = (a?: MediaAnalysis): a is MediaAnalysis => !!a && !speechStale(a, hearing) && !faceStale(a);
+    const usable = (a?: MediaAnalysis): a is MediaAnalysis => !!a && !speechStale(a, hearing) && !faceStale(a) && !pictureOld(a, m);
     if (!usable(result)) {
       // The same bytes in another of this person's projects need not be measured again. Its words are reused only if
       // they were heard for the same language and names; otherwise the picture is kept and the words are heard again.
       const twins = db.editAnalyses.filter(a => a.mediaId !== m.id && a.sha256 === m.sha256 && mine.has(a.projectId) && db.editMedia.find(x => x.id === a.mediaId)?.role === m.role);
-      const twin = twins.find(usable) ?? (!result || speechStale(result, hearing) ? twins.find(a => !speechStale(a, hearing)) : undefined) ?? (result ? undefined : twins[0]);
+      const twin = twins.find(usable) ?? (!result || speechStale(result, hearing) ? twins.find(a => !speechStale(a, hearing)) : undefined) ?? (result ? undefined : twins.find(a => !pictureOld(a, m)));
       if (twin) {
         mkdirSync(path.join(projectDir(m.projectId), "frames"), { recursive: true });
         const frames = twin.frames.flatMap((f, i) => {

@@ -1,4 +1,5 @@
 /** Local inference through Ollama's native API. Loopback only, no key, no external cost. */
+import { request } from "node:http";
 import { config } from "../env.ts";
 import { AppError } from "../store.ts";
 import { LlmError, type LlmProvider } from "./provider.ts";
@@ -34,14 +35,27 @@ function collect(raw: string): any {
   return last && { ...last, message: { ...last.message, content } };
 }
 
+/** Like fetch, for one loopback POST. The built-in fetch gives up after 300 s without a first byte whatever limit is asked
+ *  for, and Ollama sends nothing until it has loaded the model and read the prompt. Redirects are not followed. */
+const post = ((url: string, init: RequestInit) => new Promise<Response>((resolve, reject) => {
+  // An aborted request reports only "aborted"; the signal knows whether that was the time limit.
+  const fail = (e: Error) => reject(init.signal?.aborted ? init.signal.reason : e);
+  const req = request(url, { method: init.method, headers: init.headers as Record<string, string>, signal: init.signal ?? undefined }, res => {
+    const parts: Buffer[] = [];
+    res.on("data", d => parts.push(d)).on("error", fail).on("end", () => resolve(new Response(Buffer.concat(parts), { status: res.statusCode })));
+  });
+  req.on("error", fail).end(init.body as string);
+})) as unknown as typeof fetch;
+
 export interface OllamaOptions { baseUrl: string; model: string; timeoutSec: number; numCtx: number; numThread?: number; keepAlive?: string | number }
 
-export function ollamaProvider(o: OllamaOptions, fetcher: typeof fetch = fetch): LlmProvider {
+export function ollamaProvider(o: OllamaOptions, fetcher: typeof fetch = post): LlmProvider {
   return {
     name: "ollama",
     complete: req => oneAtATime(async () => {
       const url = new URL("/api/chat", loopbackUrl(o.baseUrl));
       let res: Response, data: any;
+      const began = Date.now();
       try {
         res = await fetcher(url.href, {
           method: "POST", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(o.timeoutSec * 1000),
@@ -59,9 +73,12 @@ export function ollamaProvider(o: OllamaOptions, fetcher: typeof fetch = fetch):
         // Streamed, so a slow generation is not cut off by the client's wait for a first reply.
         data = collect(await res.text());
       } catch (e: any) {
-        if (e?.name === "TimeoutError" || e?.name === "AbortError") throw new LlmError(`Ollama took longer than ${o.timeoutSec} seconds. Try a shorter duration or raise OLLAMA_TIMEOUT_SEC.`);
+        if (["TimeoutError", "AbortError"].includes(e?.name) || /TIMEOUT|ETIMEDOUT/.test(e?.cause?.code ?? e?.code ?? "")) {
+          const waited = Math.min(o.timeoutSec, Math.max(1, Math.round((Date.now() - began) / 1000)));
+          throw new LlmError(`Ollama took longer than ${waited} seconds with ${req.model}. The model may be too large for this computer's free memory: set OLLAMA_MODEL to a smaller one, close other programs, or raise OLLAMA_TIMEOUT_SEC.`);
+        }
         // A dropped connection means the server was there and died; anything else means it was not reachable.
-        if (["ECONNRESET", "UND_ERR_SOCKET"].includes(e?.cause?.code)) throw new LlmError("Ollama stopped while running the model, usually because there is not enough free memory.");
+        if (["ECONNRESET", "UND_ERR_SOCKET"].includes(e?.cause?.code ?? e?.code)) throw new LlmError("Ollama stopped while running the model, usually because there is not enough free memory.");
         throw new LlmError(`Ollama is not running at ${url.origin}. Start it with: ollama serve`);
       }
       if (res.status === 404) throw new LlmError(`The model ${req.model} is not downloaded. Run: ollama pull ${req.model}`);

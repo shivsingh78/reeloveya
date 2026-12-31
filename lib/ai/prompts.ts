@@ -54,8 +54,8 @@ Return one entry per beat with its n. ${RULES}`,
     system: `You rewrite one scene of an original faceless video script, keeping it consistent with the others. ${RULES}`,
   },
   editplan: {
-    version: "editplan-v1", schema: editPlanSchema,
-    system: `You plan the edit of a user's own footage. In "keep", list the ids of the segments to use, in playback order. Keep the original order and keep every segment that carries meaning; drop only false starts and repeats. Choose caption, transition and zoom settings that match the reference style. You cannot see the video. Rationale: one short sentence. ${RULES}`,
+    version: "editplan-v2", schema: editPlanSchema,
+    system: `You plan the edit of a user's own footage. In "keep", list the ids of the segments to use, in playback order. Keep the original order and keep every segment that carries meaning; drop only false starts and repeats. If the data says all segments are kept, return keep as []. Choose caption, transition and zoom settings that match the reference style. You cannot see the video. Rationale: one short sentence. ${RULES}`,
   },
 } as const;
 export type Task = keyof typeof PROMPTS;

@@ -79,6 +79,15 @@ test("a transcript is reused only for the same language and names, and names are
   assert.equal(named.transcript.fixes![0].heard, "ग्रीन लीफ");
 });
 
+test("an old analysis of the same recording is measured again, without hearing the words again", async () => {
+  // The app once copied the oldest analysis it had. That one was made before faces were looked for, so the speaker was shown small.
+  await repo.update(db => { for (const a of db.editAnalyses) { delete a.pauses; delete a.subject; delete a.subjectNote; a.createdAt = "2020-01-01T00:00:00.000Z"; } });
+  const before = heard().length, fresh = await analysed(await project({ language: "hi" }));
+  assert.ok(fresh.pauses && fresh.subjectNote && fresh.createdAt > "2021");
+  assert.equal(fresh.transcript.language, "hi");
+  assert.equal(heard().length, before, "the transcript was still right, so it was kept");
+});
+
 test("a stopped model is shown on the plan, the review runs on each preview, and the model can be asked again", async () => {
   const id = await project({ language: "hi", brand: "Green Leaf", instructions: "Label the steps" });
   const ready = (stage: string, after = 0) => wait(async () => { const v = await view(alice, id); if (v.status === "paused") throw new Error(v.error); return v.status === "awaiting_approval" && v.stage === stage && v.version! > after && v; });

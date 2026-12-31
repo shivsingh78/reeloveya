@@ -238,24 +238,27 @@ export async function makePlan(input: { projectId: string; aspect: Aspect; sourc
   if (aiChoice() !== "ollama") planner.note = "Rule-based plan: AI_PROVIDER is not ollama, so no model was asked.";
   else try {
     // Keep the prompt short: CPU inference. Long footage gets a style decision only.
-    const listable = units.length <= 30;
+    // Which parts to keep is only the model's to choose when there is a target length. Otherwise everything stays, so it
+    // is not asked: a wrong list once cost two long calls for an answer that was never going to be used.
+    const listable = units.length <= 30, choosing = listable && !!brief.targetSec;
     const request = {
       about: brief.context?.slice(0, 300) || undefined, instructions: brief.instructions?.slice(0, 300) || undefined,
-      segments: listable ? units.map(s => ({ id: s.id, seconds: Math.round((s.end - s.start) * 10) / 10, speech: s.text.slice(0, 80) })) : `${units.length} segments, all kept; return keep as []`,
+      segments: listable ? units.map(s => ({ ...(choosing ? { id: s.id } : {}), seconds: Math.round((s.end - s.start) * 10) / 10, speech: s.text.slice(0, 80) })) : `${units.length} segments`,
+      ...(choosing ? {} : { keep: "All segments are kept. Return keep as []" }),
       reference: { ...style, notes: input.refs.filter(r => r.status === "usable" && r.text).map(r => r.text!.slice(0, 200)).join(" ").slice(0, 400) || undefined },
     };
     const total = units.reduce((n, s) => n + s.end - s.start, 0);
     const kept = (ids: string[]) => units.filter(s => ids.includes(s.id)).reduce((n, s) => n + s.end - s.start, 0);
     ai.calls++;
-    const result = await runTask("editplan", `Plan this edit.\n${block(request)}`, {
-      provider: llm,
-      check: v => !listable ? "" : !v.keep.length || new Set(v.keep).size !== v.keep.length || v.keep.some((id: string) => !units.some(s => s.id === id))
-        ? "keep must list existing segment ids, each once" : kept(v.keep) < total * 0.6 ? "Keep at least 60% of the footage; only drop false starts and repeats" : "",
-    });
+    const result = await runTask("editplan", `Plan this edit.\n${block(request)}`, { provider: llm });
     const v = result.value;
+    // Unknown and repeated ids are left out rather than costing another call. Too short a list is not used at all.
+    const listed = choosing ? units.filter(s => v.keep.includes(s.id)).map(s => s.id) : [];
+    const enough = listed.length > 0 && kept(listed) >= total * 0.6;
+    if (choosing && !enough) limitations.unshift("The model's choice of what to keep was not usable, so rules chose the parts. Its style choices were used.");
     // What the user wrote or what was measured wins over the model.
     choice = {
-      keep: listable && brief.targetSec ? v.keep : choice.keep, rationale: v.rationale,
+      keep: enough ? listed : choice.keep, rationale: v.rationale,
       captionPosition: style.captionPosition ?? choice.captionPosition, captionSize: style.captionSize ?? v.captionSize,
       transition: style.transition ?? v.transition, zoom: style.zoom ?? (style.pace === "fast" ? "punch" : v.zoom),
     };

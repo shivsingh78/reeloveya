@@ -80,6 +80,15 @@ export function critique(plan: PlanBody, m: Measured, sources: Source[], locked 
     const p = placed.find(x => x.c.id === q.clip);
     if (p) add(p, { code: "blank-panel", severity: "major", evidence: `The panel is still empty ${PANEL_BY} s after it appears`, fix: "Keep the speaker on screen", op: { op: "visual", on: false, clips: [q.clip] }, confidence: 0.85 }, q.time);
   }
+  // Left-over moments and a speaker shown small are faults of the cut and the framing, so a rough cut is checked for them.
+  for (const [i, p] of placed.entries()) {
+    const a = sources.find(s => s.media.id === p.c.mediaId)?.analysis;
+    if (placed.length > 1 && !p.c.tail && p.speech < 1 && a?.transcript.segments.some(t => t.words.length)
+      && !a.transcript.segments.some(t => t.words.some(w => (w.start + w.end) / 2 >= p.c.start && (w.start + w.end) / 2 < p.c.end)))
+      add(p, { code: "stray-clip", severity: "major", evidence: `Scene ${i + 1} lasts ${p.speech.toFixed(1)} s and nothing is said in it`, fix: "Remove it", op: { op: "removeClips", clips: [p.c.id] }, confidence: 0.8 });
+  }
+  const small = placed.find(p => { const s = sources.find(x => x.media.id === p.c.mediaId); return s && !s.analysis.subject && p.c.framing === "fit" && plan.aspect === "9:16" && s.media.probe.width > s.media.probe.height && !p.c.broll; });
+  if (small) add(small, { code: "shown-small", severity: "major", evidence: "Wide footage is shown small over a blurred background, because no face position is known for it", fix: "Write \"crop\" under What should change, if the speaker is near the middle", confidence: 0.7 });
   // A rough cut has no captions, zooms or graphics yet, so only what was measured applies to it.
   if (plan.stage === "rough") return findings;
   for (const f of ai?.fallback ?? []) {
