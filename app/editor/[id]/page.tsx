@@ -3,6 +3,8 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, api, Badge, Label, Loading, Title } from "@/components/ui";
+import { useLive } from "@/components/live";
+import { Timeline } from "@/components/timeline";
 import { planDuration } from "@/lib/edit/timeline";
 import type { EditJob, EditMedia, EditPlan, EditProject, EditReference, MediaAnalysis } from "@/lib/edit/types";
 
@@ -16,7 +18,9 @@ interface Detail {
 }
 interface Flow { status: "idle" | "working" | "awaiting_approval" | "paused" | "cancelled" | "exported"; step?: string; version?: number; error?: string; progress?: string; stage?: "rough" | "edit" }
 const secs = (n: number) => `${n.toFixed(1)} s`;
-const STEPS: Record<string, string> = { analyze: "Analysing the footage", plan: "Planning the rough cut", compose: "Composing scenes from the approved rough cut", render: "Rendering the preview", revise: "Applying your changes", exportHD: "Rendering the final video" };
+const STEPS: Record<string, string> = { analyze: "Analysing the footage", plan: "Planning the rough cut", compose: "Composing scenes from the approved rough cut", render: "Rendering the preview", revise: "Applying your changes", exportHD: "Rendering the final video", preview: "Rendering the preview", export: "Rendering the final video" };
+const maker = (p: EditPlan) => p.planner.source === "agent" ? p.planner.model ?? "AI app" : p.planner.source === "history" ? "undo or redo" : p.planner.source === "feedback" ? "you" : p.planner.source === "ollama" ? "local model" : "rules";
+const shape = (p?: EditPlan) => new Map(p?.clips.map(c => [c.id, JSON.stringify(c)]));
 
 export default function Workspace() {
   const { id } = useParams<{ id: string }>();
@@ -33,7 +37,11 @@ export default function Workspace() {
   const [pending, setPending] = useState(false);
   const [lines, setLines] = useState<Record<number, string>>({});
   const [sceneNote, setSceneNote] = useState("");
+  const [changed, setChanged] = useState<Set<string>>(new Set());
+  const [notice, setNotice] = useState("");
   const player = useRef<HTMLVideoElement>(null);
+  const saving = useRef(false);
+  const shown = useRef<{ newest?: number; plan?: EditPlan }>({});
 
   const reload = useCallback(async () => {
     try {
@@ -44,9 +52,26 @@ export default function Workspace() {
   }, [base]);
   useEffect(() => { reload(); }, [reload]);
   const working = flow?.status === "working" || data?.jobs.some(j => j.status === "queued" || j.status === "running");
-  useEffect(() => { if (!working) return; const t = setInterval(reload, 1500); return () => clearInterval(t); }, [working, reload]);
-  const newest = data?.plans[0]?.version;
-  useEffect(() => { setVersion(newest); setSelected(""); setLines({}); }, [newest]); // a new version is shown when it arrives
+  const connected = useLive(`${base}/events`, reload, useCallback(m => {
+    setData(d => d && { ...d, jobs: d.jobs.map(j => j.id === m.data.job ? { ...j, status: "running", progress: m.data.progress ?? j.progress } : j) });
+    setFlow(f => f?.status === "working" ? { ...f, progress: m.data.progress } : f);
+  }, []));
+  const newest = data?.plans[0]?.version, unsaved = Object.keys(lines).length > 0;
+  // A new version is shown when it arrives, with what changed lit up. Typed corrections are not thrown away for it.
+  useEffect(() => {
+    const plan = data?.plans[0], before = shown.current;
+    if (!plan || before.newest === plan.version) return;
+    if (unsaved && !saving.current) { setNotice(`Version ${plan.version} has arrived. Your unsaved transcript corrections belong to version ${version}.`); return; }
+    saving.current = false;
+    setLines({});
+    const old = shape(before.plan), first = before.newest === undefined;
+    shown.current = { newest: plan.version, plan };
+    setVersion(plan.version);
+    setSelected(x => plan.clips.some(c => c.id === x) ? x : "");
+    setNotice(first ? "" : `Version ${plan.version}, by ${maker(plan)}: ${plan.changes?.join(". ") || plan.planner.note}`);
+    if (!first) setChanged(new Set(plan.clips.filter(c => old.get(c.id) !== JSON.stringify(c)).map(c => c.id)));
+  }, [data, unsaved, version]);
+  useEffect(() => { if (!changed.size) return; const t = setTimeout(() => setChanged(new Set()), 4000); return () => clearTimeout(t); }, [changed]);
 
   if (!data || !flow) return msg ? <Alert>{msg}</Alert> : <Loading />;
   const raw = data.media.filter(m => m.role === "raw");
@@ -68,7 +93,12 @@ export default function Workspace() {
   const roughVersions = data.plans.filter(p => p.stage === "rough");
   const assetName = (id: string) => data.media.find(m => m.id === id)?.name ?? "removed file";
   const label = (v: number) => `Version ${v}${data.plans.find(p => p.version === v)?.stage === "rough" ? " (rough cut)" : ""}`;
-  const ready = !working && flow.status !== "paused";
+  // Rendering a preview does not stop anyone from editing on.
+  const active = data.jobs.find(j => j.status === "running") ?? data.jobs.find(j => j.status === "queued");
+  const ready = flow.status !== "working" && flow.status !== "paused" && !data.jobs.some(j => !["preview", "export"].includes(j.kind) && (j.status === "queued" || j.status === "running"));
+  const older = preview ? undefined : data.jobs.filter(j => j.kind === "preview" && j.status === "completed").sort((a, b) => b.planVersion! - a.planVersion!)[0];
+  const head = data.plans[0], restored = (v?: number): EditPlan | undefined => { let p = data.plans.find(x => x.version === v); while (p?.restores) p = data.plans.find(x => x.version === p!.restores); return p; };
+  const canUndo = (restored(newest)?.version ?? 1) > 1, canRedo = !!head?.redo?.length;
 
   async function act(fn: () => Promise<unknown>) {
     setMsg(""); setPending(true);
@@ -77,6 +107,7 @@ export default function Workspace() {
   }
   const workflow = (body: object) => act(async () => setFlow(await api<Flow>(`${base}/workflow`, { method: "POST", body })));
   const change = (text: string) => workflow({ action: "changes", feedback: text, version: newest });
+  const operate = (op: object) => act(() => api(`${base}/timeline`, { method: "POST", body: { base_version: newest, operations: [op] } }));
   const addRef = (body: object) => act(() => api(`${base}/references`, { method: "POST", body }));
   const submit = (fn: (values: Record<string, string>, form: HTMLFormElement) => unknown) => (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -130,13 +161,20 @@ export default function Workspace() {
   return (
     <>
       <Title title={data.project.name} sub={`${data.project.aspect} edit. Originals are kept unchanged; every change is a new version.`}>
+        <span role="status" className="flex items-center gap-2 text-sm text-mute"><span aria-hidden className={`h-2 w-2 rounded-full ${connected ? "bg-emerald-400" : "bg-amber-300"}`} />{connected ? "Live" : "Reconnecting"}</span>
         <Link href="/editor" className="btn">All projects</Link>
       </Title>
       <div className="mb-3"><Alert>{msg}</Alert></div>
+      {notice && (
+        <div role="status" className="card mb-4 flex flex-wrap items-start justify-between gap-3 text-sm">
+          <p className="min-w-0 flex-1 break-words">{notice}</p>
+          {unsaved ? <button className="btn" onClick={() => setLines({})}>Discard them and show it</button> : <button className="btn" onClick={() => setNotice("")}>Dismiss</button>}
+        </div>
+      )}
 
       {working && (
         <div role="status" className="card mb-4 flex flex-wrap items-center justify-between gap-3 text-sm">
-          <p><span className="text-amber-300">{STEPS[flow.step ?? ""] ?? "Working"}</span> <span className="text-mute">{flow.progress}</span></p>
+          <p><span className="text-amber-300">{STEPS[flow.step ?? ""] ?? STEPS[active?.kind ?? ""] ?? "Working"}</span> <span className="text-mute">{active?.progress ?? flow.progress}</span></p>
           <button className="btn" disabled={pending} onClick={() => workflow({ action: "cancel" })}>Cancel</button>
         </div>
       )}
@@ -192,14 +230,14 @@ export default function Workspace() {
             {!rough && roughVersions.length > 0 && !compare && <button className="btn" onClick={() => setCompare(roughVersions[0].version)}>Before and after: show the rough cut beside it</button>}
             <div className={`grid gap-3 ${compare ? "sm:grid-cols-2" : ""}`}>
               {[plan.version, ...(compare && compare !== plan.version ? [compare] : [])].map((v, i) => {
-                const j = done("preview", v);
+                const own = done("preview", v), j = own ?? (i ? undefined : older);
                 return (
                   <figure key={v}>
                     <div className="flex h-[min(70vh,34rem)] items-center justify-center overflow-hidden rounded-lg bg-black">
                       {j ? <video key={j.id} ref={i ? undefined : player} controls playsInline preload="metadata" className="h-full w-full" aria-label={i ? "Compared preview" : "Edited preview"} src={fileUrl(j)} />
                         : <p className="px-4 text-center text-sm text-mute">{working ? "Rendering…" : "No preview for this version"}</p>}
                     </div>
-                    <figcaption className="mt-1 text-xs text-mute">Version {v}{j?.info && `, ${j.info.width}×${j.info.height} preview, ${secs(j.info.duration)}`}{j?.info?.warnings?.map(w => <span key={w} className="ml-2 text-amber-300">{w}</span>)}</figcaption>
+                    <figcaption className="mt-1 text-xs text-mute">{!own && j ? <span className="text-amber-300">This is the preview of version {j.planVersion}. The timeline below is version {v}. </span> : <>Version {v}</>}{own && j?.info && `, ${j.info.width}×${j.info.height} preview, ${secs(j.info.duration)}`}{j?.info?.warnings?.map(w => <span key={w} className="ml-2 text-amber-300">{w}</span>)}</figcaption>
                   </figure>
                 );
               })}
@@ -216,22 +254,17 @@ export default function Workspace() {
                 <p className="mt-2 text-xs text-mute">These are measurements and rules. Nothing here judges taste, caption spelling or whether a graphic fits the meaning.</p>
               </details>
             )}
-            {!preview && !working && <button className="btn" disabled={pending} onClick={() => act(() => api(`${base}/previews`, { method: "POST", body: { planVersion: version } }))}>Render this preview</button>}
+            {!preview && !data.jobs.some(j => j.kind === "preview" && j.planVersion === version && (j.status === "queued" || j.status === "running")) && <button className="btn" disabled={pending} onClick={() => act(() => api(`${base}/previews`, { method: "POST", body: { planVersion: version } }))}>Render this preview</button>}
 
             <div>
-              <h3 className="mb-1 text-sm font-medium">Timeline <span className="font-normal text-mute">{secs(total)}, {plan.clips.length} clips</span></h3>
-              <ol className="flex gap-0.5 overflow-x-auto pb-1" aria-label="Timeline">
-                {placed.map(({ c, from, length }) => (
-                  <li key={c.id} style={{ flexGrow: length, flexBasis: 0 }} className="min-w-16">
-                    <button aria-pressed={selected === c.id} title={c.captions.map(q => q.text).join(" ")} onClick={() => { setSelected(c.id); if (player.current) player.current.currentTime = from + 0.05; }}
-                      className={`h-16 w-full overflow-hidden rounded-md border px-1.5 py-1 text-left text-xs ${selected === c.id ? "border-indigo bg-indigo/25" : "border-line bg-raise hover:border-mute"}`}>
-                      <span className="block truncate font-medium">{c.scene ? "Scene" : "Clip"} {num(c)}</span>
-                      <span className="block truncate tabular-nums text-mute">{secs(length)}</span>
-                      <span className="block truncate text-mute">{[c.scene && c.scene.template !== "talk" && c.scene.template, c.zoom !== "none" && `${c.zoom} zoom`, c.callout && `“${c.callout.text}”`, c.broll && "B-roll", c.speed && `${c.speed}x`, c.transition.type !== "cut" && c.transition.type].filter(Boolean).join(", ")}</span>
-                    </button>
-                  </li>
-                ))}
-              </ol>
+              <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-medium">Timeline <span className="font-normal text-mute">{secs(total)}, {plan.clips.length} clips</span></h3>
+                <div className="flex gap-2">
+                  <button className="btn" disabled={!canChange || !canUndo} onClick={() => operate({ op: "undo" })}>Undo</button>
+                  <button className="btn" disabled={!canChange || !canRedo} onClick={() => operate({ op: "redo" })}>Redo</button>
+                </div>
+              </div>
+              <Timeline plan={plan} placed={placed} total={total} selected={selected} changed={latest ? changed : new Set()} onSelect={p => { setSelected(p.c.id); if (player.current && preview) player.current.currentTime = p.from + 0.05; }} />
               {clip && (
                 <div className="mt-2 space-y-2 rounded-lg border border-line p-3 text-sm">
                   <p className="text-mute"><span className="text-fg">Clip {num(clip.c)}</span> from {data.media.find(m => m.id === clip.c.mediaId)?.name}, {secs(clip.c.start)} to {secs(clip.c.end)}, {clip.c.framing === "fit" ? "whole picture" : "cropped"}</p>
@@ -273,7 +306,7 @@ export default function Workspace() {
                 {data.plans.map(p => (
                   <li key={p.id}>
                     <button onClick={() => { setVersion(p.version); setSelected(""); }} aria-pressed={p.version === version} className={`w-full rounded-md border px-2 py-1.5 text-left ${p.version === version ? "border-indigo" : "border-line hover:border-mute"}`}>
-                      <span className="font-medium">Version {p.version}</span> <span className="text-xs text-mute">{p.parentVersion ? `from ${p.parentVersion}` : p.planner.source === "ollama" ? "local model" : "rules"}</span>
+                      <span className="font-medium">Version {p.version}</span> <span className="text-xs text-mute">{maker(p)}{p.parentVersion ? `, from ${p.parentVersion}` : ""}</span>
                       <span className="block break-words text-xs text-mute">{p.changes?.join(". ") || p.planner.note}</span>
                     </button>
                   </li>
@@ -301,7 +334,7 @@ export default function Workspace() {
               </li>
             ))}
           </ol>
-          <button className="btn btn-primary" disabled={!canChange || !Object.keys(lines).length} onClick={() => workflow({ action: "transcript", version: newest, lines: spoken.map((q, i) => ({ ...q, text: lines[i] ?? q.text })) })}>Save corrections</button>
+          <button className="btn btn-primary" disabled={!canChange || !Object.keys(lines).length} onClick={() => { saving.current = true; workflow({ action: "transcript", version: newest, lines: spoken.map((q, i) => ({ ...q, text: lines[i] ?? q.text })) }).then(ok => { if (!ok) saving.current = false; }); }}>Save corrections</button>
         </section>
       )}
 
@@ -343,6 +376,17 @@ export default function Workspace() {
       )}
 
       {plan && <div className="mt-4">{footage}</div>}
+
+      <section className="card mt-4 space-y-3 text-sm">
+        <h2 className="font-medium">AI app access</h2>
+        <p className="text-mute">Your own AI app, such as Claude, can edit this timeline through the Reeloveya MCP connection. Video and sound never leave this computer. What you allow here is sent to that app and to the company that runs it.</p>
+        <form key={JSON.stringify(data.project.sharing ?? "")} className="space-y-2" onSubmit={submit(v => act(() => api(`${base}/sharing`, { method: "POST", body: { text: v.text === "on", frames: v.frames === "on" } })))}>
+          <label className="flex items-start gap-2"><input type="checkbox" name="text" className="mt-1" defaultChecked={!!data.project.sharing?.text} />Share the transcript, the brief and file names. Without this an AI app cannot edit.</label>
+          <label className="flex items-start gap-2"><input type="checkbox" name="frames" className="mt-1" defaultChecked={!!data.project.sharing?.frames} />Also share up to 6 small still pictures from the video.</label>
+          <button className="btn" disabled={pending}>Save access</button>
+        </form>
+        <p className="text-xs text-mute">{data.project.sharing?.text ? `Allowed since ${new Date(data.project.sharing.at).toLocaleString()}. Turning it off stops further reading; what was already sent cannot be taken back.` : "Nothing is shared now."}</p>
+      </section>
 
       <details className="card mt-4">
         <summary className="cursor-pointer font-medium">B-roll <span className="text-sm font-normal text-mute">(optional, your own or licensed, {data.media.filter(m => m.role === "broll").length})</span></summary>

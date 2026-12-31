@@ -34,6 +34,25 @@ export function cropExpression(c: Clip): string {
   return e;
 }
 
+/** Zoom over the clip's own output time. Eased between keyframes and held before the first and after the last. */
+export function zoomFilter(c: Clip, W: number, H: number, seconds: number): string {
+  const speed = c.speed ?? 1;
+  const points = c.keyframes?.length ? c.keyframes.map(k => ({ ...k, t: (k.at - c.start) / speed }))
+    : c.zoom === "slow" ? [{ t: 0, scale: 1, x: 0.5, y: 0.5 }, { t: seconds, scale: 1.06, x: 0.5, y: 0.5 }] : [];
+  if (!points.length || points.every(p => p.scale === 1)) return "";
+  const curve = (key: "scale" | "x" | "y") => {
+    let e = points.at(-1)![key].toFixed(4);
+    for (let i = points.length - 2; i >= 0; i--) {
+      const a = points[i], b = points[i + 1], u = `clip((on/${FPS}-(${a.t.toFixed(3)}))/${(b.t - a.t).toFixed(3)},0,1)`;
+      const moved = c.keyframes?.length ? `(${u}*${u}*(3-2*${u}))` : u;
+      e = `if(lt(on/${FPS},${b.t.toFixed(3)}),${a[key].toFixed(4)}+(${(b[key] - a[key]).toFixed(4)})*${moved},${e})`;
+    }
+    return e;
+  };
+  // Enlarged first, because positions are whole pixels: without it a slow move trembles.
+  return `scale=${W * 2}:${H * 2},zoompan=z='${curve("scale")}':x='(iw-iw/zoom)*(${curve("x")})':y='(ih-ih/zoom)*(${curve("y")})':d=1:s=${W}x${H}:fps=${FPS}`;
+}
+
 export function clipFilter(c: Clip, size: { width: number; height: number }, fadeOut: number, color: keyof typeof COLORS = "none"): { video: string; audio: string } {
   const { width: W } = size, seconds = frameCount(c) / FPS, speed = c.speed ?? 1, spoken = (c.end - c.start) / speed;
   // Under a panel the speaker gets the lower part of the frame.
@@ -43,8 +62,10 @@ export function clipFilter(c: Clip, size: { width: number; height: number }, fad
   let video = c.framing === "crop"
     ? `${start},scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H}:x='(iw-${W})*(${cropExpression(c)})':y='(ih-${H})/2'[f0]`
     : `${start},split[a][b];[a]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},boxblur=20:2,eq=brightness=-0.12[bg];[b]scale=${W}:${H}:force_original_aspect_ratio=decrease:force_divisible_by=2[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2[f0]`;
-  if (c.zoom === "punch") video += `;[f0]scale=${Math.round(W * 0.54) * 2}:${Math.round(H * 0.54) * 2},crop=${W}:${H}[z]`;
-  else if (c.zoom === "slow") video += `;[f0]scale=w='2*trunc(${W}*(1+0.06*t/${seconds.toFixed(3)})/2)':h='2*trunc(${H}*(1+0.06*t/${seconds.toFixed(3)})/2)':eval=frame,crop=${W}:${H}[z]`;
+  // "Slow" used to drift to the top left corner, because crop keeps the position it had at the first frame.
+  const moving = zoomFilter(c, W, H, seconds);
+  if (moving) video += `;[f0]${moving}[z]`;
+  else if (c.zoom === "punch") video += `;[f0]scale=${Math.round(W * 0.54) * 2}:${Math.round(H * 0.54) * 2},crop=${W}:${H}[z]`;
   else video += `;[f0]null[z]`;
   // The end card holds the last frame; nothing of the source after the cut is shown or heard.
   const held = [...(c.tail ? [`trim=duration=${spoken.toFixed(6)}`, `tpad=stop_mode=clone:stop_duration=${(c.tail + 0.1).toFixed(3)}`] : []), ...(panel ? [`pad=${W}:${size.height}:0:${panel}`] : [])];
@@ -138,7 +159,7 @@ async function renderClip(c: Clip, m: EditMedia, size: Size, fadeOut: number, pl
 export function clipKey(c: Clip, source: EditMedia, size: Size, fadeOut: number, plan: EditPlan, broll?: EditMedia, assets: EditMedia[] = []) {
   const { id: _id, transition, ...rest } = c;
   const clip = plan.captions.enabled ? rest : { ...rest, captions: [] }; // words that are not drawn do not change the picture
-  return createHash("sha1").update(JSON.stringify([5, plan.stage ?? "", plan.cta ?? "", assets.map(a => a.sha256), source.sha256, clip, transition.type === "fade" ? transition.duration : 0, fadeOut, size, plan.color ?? "none", plan.captions, plan.brand ?? "", broll?.sha256 ?? ""])).digest("hex");
+  return createHash("sha1").update(JSON.stringify([6, plan.stage ?? "", plan.cta ?? "", assets.map(a => a.sha256), source.sha256, clip, transition.type === "fade" ? transition.duration : 0, fadeOut, size, plan.color ?? "none", plan.captions, plan.brand ?? "", broll?.sha256 ?? ""])).digest("hex");
 }
 
 const CACHE_BYTES = 2 * 1024 ** 3;
@@ -232,9 +253,10 @@ export async function renderPlan(plan: EditPlan, media: EditMedia[], jobId: stri
     const composed = plan.stage === "edit";
     const scenes = new Map<string, string>();
     if (composed && missing.length) {
-      await progress(`Drawing graphics and captions for ${missing.length} scene(s)`);
+      await progress(`Preparing ${missing.length} changed scene(s) of ${plan.clips.length}`);
       const segments: Segment[] = [];
-      for (const [i, j] of missing.entries()) {
+      // A clip with nothing drawn on it needs no graphics pass.
+      for (const [i, j] of missing.filter(j => plan.brand || (plan.captions.enabled && j.c.captions.length) || (j.c.scene && j.c.scene.template !== "talk") || (j.c.tail && plan.cta)).entries()) {
         for (const a of j.used) if (!existsSync(mediaPath(a)) || (await sha256(mediaPath(a))) !== a.sha256) throw new Error(`The picture ${a.name} is missing or has changed.`);
         let still: string | undefined;
         if (j.c.scene?.template === "previous") {

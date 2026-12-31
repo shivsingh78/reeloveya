@@ -11,8 +11,11 @@ import { findSubject } from "./subject.ts";
 import { runAgent } from "./agent.ts";
 import { review } from "./critic.ts";
 import { makePlan, planBody, validatePlan } from "./plan.ts";
-import { planDuration } from "./timeline.ts";
+import { cuesFor, planDuration } from "./timeline.ts";
+import { keyword, phrases, trackFor } from "./director.ts";
+import { asJob, stopWork } from "../live/work.ts";
 import { applyOps, parseFeedback, type Op } from "./revise.ts";
+import type { Source } from "./select.ts";
 import { directorProblem, storyboard } from "./direct-ai.ts";
 import { addPlan, latestVersion, planAt, requireApproval } from "./versions.ts";
 import { fromAnalysis } from "./references.ts";
@@ -25,11 +28,11 @@ import type { AiReport, EditJob, EditJobKind, EditMedia, EditPlan, MediaAnalysis
 const MAX_ATTEMPTS = 2, QUEUE = "edit";
 const active = (j: EditJob) => j.status === "queued" || j.status === "running";
 
-export interface JobInput { planVersion?: number; feedback?: string; key?: string }
+export interface JobInput { planVersion?: number; feedback?: string; key?: string; timeline?: boolean }
 const output = (j: EditJob) => path.join(projectDir(j.projectId), `${j.kind}s`, j.file ?? "");
 
 export async function startJob(who: Principal, projectId: string, kind: EditJobKind, input: number | JobInput = {}): Promise<EditJob> {
-  const { planVersion, feedback, key } = typeof input === "number" ? { planVersion: input } as JobInput : input;
+  const { planVersion, feedback, key, timeline } = typeof input === "number" ? { planVersion: input } as JobInput : input;
   await reconcileEdits();
   const job = await repo.update(db => {
     owned(db, who, projectId);
@@ -58,12 +61,13 @@ export async function startJob(who: Principal, projectId: string, kind: EditJobK
     if (running) {
       if (kind === "revise" && running.feedback !== text) throw new AppError("Another change to this version is still being applied", 409);
       if (key) running.key ??= key;
+      if (timeline) running.timeline = true;
       return running;
     }
     const done = kind === "preview" || kind === "export" ? same.find(j => j.status === "completed" && j.file && existsSync(output(j))) : undefined;
     if (done) return done;
     if (db.editJobs.filter(active).length >= 5) throw new AppError("The queue is full. Wait for a job to finish.", 429);
-    const j: EditJob = { id: newId(), projectId, kind, status: "queued", createdAt: now(), attempts: 0, progress: "Waiting", planVersion, baseVersion: kind === "revise" ? planVersion : undefined, feedback: text, key };
+    const j: EditJob = { id: newId(), projectId, kind, status: "queued", createdAt: now(), attempts: 0, progress: "Waiting", planVersion, baseVersion: kind === "revise" ? planVersion : undefined, feedback: text, key, ...(timeline ? { timeline } : {}) };
     db.editJobs.push(j);
     return j;
   });
@@ -77,8 +81,23 @@ export async function cancelJobs(who: Principal, projectId: string) {
     owned(db, who, projectId);
     const stopped = db.editJobs.filter(j => j.projectId === projectId && active(j));
     for (const j of stopped) Object.assign(j, { status: "cancelled", progress: "Cancelled", finishedAt: now() });
-    return stopped.length;
+    return stopped.map(j => j.id);
+  }).then(ids => { ids.forEach(stopWork); return ids.length; });
+}
+
+/** Stops one job. Its programs are ended, and nothing it still produces is kept. */
+export async function cancelJob(who: Principal, jobId: string): Promise<EditJob> {
+  const { job, was } = await repo.update(db => {
+    const j = db.editJobs.find(x => x.id === jobId);
+    if (!j) throw new AppError("Job not found", 404);
+    owned(db, who, j.projectId);
+    const was = j.status;
+    if (active(j)) Object.assign(j, { status: "cancelled", progress: "Cancelled", finishedAt: now() });
+    return { job: structuredClone(j), was };
   });
+  stopWork(jobId);
+  if (was === "queued") tell(job.projectId); // a running one tells when it has ended
+  return job;
 }
 
 export async function retryJob(who: Principal, projectId: string, jobId: string) {
@@ -89,7 +108,7 @@ export async function retryJob(who: Principal, projectId: string, jobId: string)
     if (j.status !== "failed" && j.status !== "cancelled") throw new AppError("Only a failed or cancelled job can be retried", 409);
     if (j.kind === "export") requireApproval(db, projectId, j.planVersion!);
     if (db.editJobs.some(x => x.projectId === projectId && x.kind === j.kind && x.planVersion === j.planVersion && active(x))) throw new AppError("This work is already running", 409);
-    Object.assign(j, { status: "queued", attempts: 0, progress: "Waiting", error: undefined, finishedAt: undefined });
+    Object.assign(j, { status: "queued", attempts: 0, progress: "Waiting", error: undefined, finishedAt: undefined, lease: undefined });
     return j;
   });
   await enqueueJob(job.id, execute, QUEUE);
@@ -202,6 +221,7 @@ async function runAnalysis(job: EditJob, note: (t: string) => Promise<unknown>) 
     else if (!usable(result)) result = await refresh(m, result, note, hearing);
     const analysis = result;
     await repo.update(d => {
+      held(d, job); // stopping the speech model looks like a failure to the code that waits for it
       d.editAnalyses = [...d.editAnalyses.filter(a => a.mediaId !== m.id), analysis];
       const ref = d.editReferences.find(r => r.mediaId === m.id && r.projectId === m.projectId);
       if (ref) Object.assign(ref, { status: "usable", ...fromAnalysis(m, analysis) });
@@ -217,7 +237,7 @@ async function runPlan(job: EditJob, note: (t: string) => Promise<unknown>) {
   const { planner, ai, ...body } = await makePlan({ projectId: job.projectId, aspect: project.aspect, sources, refs: db.editReferences.filter(r => r.projectId === job.projectId), brief: project, broll: db.editMedia.filter(m => m.projectId === job.projectId && m.role === "broll") });
   // The rough cut is judged on its cuts and framing alone. Graphics and captions come after it is approved.
   const rough = { ...body, stage: "rough" as const, captions: { ...body.captions, enabled: false }, clips: body.clips.map(c => ({ ...c, zoom: "none" as const, callout: undefined, broll: undefined })) };
-  return repo.update(d => addPlan(d, job.projectId, rough, { planner, ai, key: `plan:${job.id}` }).version); // earlier versions are never changed
+  return repo.update(d => held(d, job) && addPlan(d, job.projectId, rough, { planner, ai, key: `plan:${job.id}` }).version); // earlier versions are never changed
 }
 
 async function runCompose(job: EditJob, note: (t: string) => Promise<unknown>) {
@@ -226,10 +246,29 @@ async function runCompose(job: EditJob, note: (t: string) => Promise<unknown>) {
   const assets = db.editMedia.filter(m => m.projectId === job.projectId && m.role === "broll");
   const made = await storyboard(planBody(planAt(db, job.projectId, job.planVersion!)), sourcesOf(db, job.projectId), { brief: project, assets }, note);
   const body = validatePlan(made.body, job.projectId, db.editMedia);
-  return repo.update(d => addPlan(d, job.projectId, body, { planner: made.planner, ai: made.ai, parentVersion: job.planVersion, changes: [`Composed ${body.clips.length} scenes from the approved rough cut`], key: `compose:${job.id}` }).version);
+  return repo.update(d => held(d, job) && addPlan(d, job.projectId, body, { planner: made.planner, ai: made.ai, parentVersion: job.planVersion, changes: [`Composed ${body.clips.length} scenes from the approved rough cut`], key: `compose:${job.id}` }).version);
 }
 
-const sourcesOf = (db: Database, projectId: string) => db.editMedia.filter(m => m.projectId === projectId && m.role === "raw")
+/** What an outside AI app starts from: the clean rough cut, open for editing at once. Nothing is added that was not asked for. */
+export function openTimeline(rough: PlanBody, sources: Source[]): PlanBody {
+  const by = new Map(sources.map(s => [s.media.id, s]));
+  return { ...rough, stage: "edit", cta: undefined, captions: { ...rough.captions, enabled: false, animation: "rise" }, clips: rough.clips.map(c => {
+    const { media, analysis } = by.get(c.mediaId)!;
+    return { ...c, zoom: "none" as const, callout: undefined, broll: undefined, track: c.framing === "crop" ? trackFor(media, analysis, c, rough.aspect) : undefined,
+      scene: { template: "talk" as const, layout: "full" as const, reason: "The speaker" }, captions: phrases(cuesFor(analysis, c.start, c.end)).map(q => ({ ...q, key: keyword(q.text) })) };
+  }) };
+}
+async function firstTimeline(job: EditJob, note: (t: string) => Promise<unknown>) {
+  const db = await repo.read(), project = db.editProjects.find(p => p.id === job.projectId)!, has = latestVersion(db, job.projectId);
+  if (has) return has;
+  await note("Laying out the first timeline");
+  const sources = sourcesOf(db, job.projectId);
+  const { planner, ai: _ai, ...body } = await makePlan({ projectId: job.projectId, aspect: project.aspect, sources, refs: db.editReferences.filter(r => r.projectId === job.projectId), brief: project, rulesOnly: true });
+  const open = validatePlan(JSON.parse(JSON.stringify(openTimeline(body, sources))), job.projectId, db.editMedia);
+  return repo.update(d => held(d, job) && latestVersion(d, job.projectId) || addPlan(d, job.projectId, open, { planner, changes: ["First timeline: pauses and false starts removed"], key: `timeline:${job.id}` }).version);
+}
+
+export const sourcesOf = (db: Database, projectId: string) => db.editMedia.filter(m => m.projectId === projectId && m.role === "raw")
   .map(media => ({ media, analysis: db.editAnalyses.find(a => a.mediaId === media.id)! })).filter(s => s.analysis);
 
 /** A new version made from an earlier one by the requested changes only. */
@@ -270,6 +309,7 @@ async function runRevision(job: EditJob, note: (t: string) => Promise<unknown>) 
     } finally { await unloadOllama(); }
   } else changes.push(...unread.map(u => `Not understood, so not changed: "${u.slice(0, 80)}"`));
   return repo.update(d => {
+    held(d, job);
     if (latestVersion(d, job.projectId) !== base.version && !revert) throw new AppError("A newer version was made meanwhile. Give the feedback again.", 409);
     return addPlan(d, job.projectId, body, { ai: carried(from, body), planner: { source: "feedback", model, ms: Date.now() - started, note: note_ }, parentVersion: from.version, changes, feedback: job.feedback!.startsWith("lines:") ? "Transcript corrected" : job.feedback, key: `revise:${job.id}` }).version;
   });
@@ -285,27 +325,46 @@ export function carried(from: EditPlan, body: PlanBody): AiReport | undefined {
   return { ...from.ai, fallback: from.ai.fallback.filter(f => scene(body.clips, f.scene) !== "null" && scene(body.clips, f.scene) === scene(from.clips, f.scene)) };
 }
 class Cancelled extends Error {}
+/** Asked in the same step as the write: a run that was cancelled or replaced saves nothing. */
+function held(db: Database, job: EditJob): true {
+  const j = db.editJobs.find(x => x.id === job.id);
+  if (j?.status !== "running" || j.lease !== job.lease) throw new Cancelled();
+  return true;
+}
 type Listener = (projectId: string) => unknown;
 const hooks = globalThis as unknown as { rvJobListener?: Listener };
 /** The workflow is told when a job ends, so it can take its next step. */
 export const onJobEnd = (listener: Listener) => { hooks.rvJobListener = listener; };
 
-async function execute(id: string) {
+const tell = (projectId: string) => void Promise.resolve(hooks.rvJobListener?.(projectId)).catch(e => console.error("workflow step failed", e?.message));
+
+const execute = (id: string) => asJob(id, signal => runJob(id, signal));
+async function runJob(id: string, signal: AbortSignal) {
+  const lease = newId();
   const job = await repo.update(db => {
     const j = db.editJobs.find(x => x.id === id);
     if (!j || !active(j)) return null;
-    Object.assign(j, { status: "running", attempts: j.attempts + 1, progress: "Starting" });
+    Object.assign(j, { status: "running", lease, attempts: j.attempts + 1, progress: "Starting" });
     return structuredClone(j);
   });
   if (!job) return;
   const started = Date.now();
+  // Only the run that holds the job may write to it: not one that was cancelled, and not one that a retry has replaced.
+  const mine = (p: Partial<EditJob>) => repo.update(db => {
+    const j = db.editJobs.find(x => x.id === id);
+    if (j?.status !== "running" || j.lease !== lease) return false;
+    Object.assign(j, p);
+    return true;
+  });
   const note = async (progress: string) => {
-    if ((await repo.read()).editJobs.find(j => j.id === id)?.status === "cancelled") throw new Cancelled();
-    await patch(id, { progress });
+    if (!await mine({ progress })) throw new Cancelled();
   };
   try {
     let done: Partial<EditJob> = {};
-    if (job.kind === "analyze") await runAnalysis(job, note);
+    if (job.kind === "analyze") {
+      await runAnalysis(job, note);
+      if ((await repo.read()).editJobs.find(j => j.id === id)?.timeline) done = { planVersion: await firstTimeline(job, note) };
+    }
     else if (job.kind === "plan") done = { planVersion: await runPlan(job, note) };
     else if (job.kind === "compose") done = { planVersion: await runCompose(job, note) };
     else if (job.kind === "revise") done = { planVersion: await runRevision(job, note) };
@@ -322,16 +381,19 @@ async function execute(id: string) {
     // Local tools only: there is no provider charge to record.
     if (aiChoice() === "ollama" && job.kind === "compose") await unloadOllama();
     await note("Done");
-    await patch(id, { ...done, status: "completed", finishedAt: now(), error: undefined, ms: Date.now() - started, estimatedCostUsd: 0 });
+    const kept = await mine({ ...done, status: "completed", finishedAt: now(), error: undefined, ms: Date.now() - started, estimatedCostUsd: 0 });
+    if (!kept && done.file) rmSync(output({ ...job, file: done.file }), { force: true });
   } catch (e: any) {
-    if (!(e instanceof Cancelled)) {
+    if (!(e instanceof Cancelled) && !signal.aborted) {
       console.error("edit job failed", job.kind, id, e?.stderr || e?.message);
       const detail = e instanceof AppError ? e.message : String(e?.stderr || e?.message || e).trim().split("\n").slice(-4).join("\n");
       // Server paths are not shown to users.
-      await patch(id, { status: "failed", finishedAt: now(), ms: Date.now() - started, error: detail.replaceAll(projectDir(job.projectId), "(project)").replaceAll(process.cwd(), "(app)").slice(-500) });
+      await mine({ status: "failed", finishedAt: now(), ms: Date.now() - started, error: detail.replaceAll(projectDir(job.projectId), "(project)").replaceAll(process.cwd(), "(app)").slice(-500) });
     }
   }
   // Not awaited: the next step may queue more work on this same one-at-a-time queue.
-  void Promise.resolve(hooks.rvJobListener?.(job.projectId)).catch(e => console.error("workflow step failed", e?.message));
+  tell(job.projectId);
+  // A retry asked for while this run was still ending was not queued twice; now it can start.
+  if (signal.aborted) setTimeout(() => void reconcileEdits().catch(e => console.error("restart failed", e?.message)), 50).unref();
 }
 registerHandler(QUEUE, execute);

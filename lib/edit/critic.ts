@@ -106,7 +106,7 @@ export function critique(plan: PlanBody, m: Measured, sources: Source[], locked 
     if (c.scene?.need?.status === "missing") add(p, { code: "missing-asset", severity: "major", evidence: `Wants: ${c.scene.need.what}`, fix: undefined, confidence: 0.9 });
     if (i && template !== "talk" && template !== "channels" && template === placed[i - 1].c.scene?.template)
       add(p, { code: "repeated-graphic", severity: "minor", evidence: `${template} again straight after the last scene`, fix: "Keep the speaker on screen", op: { op: "visual", on: false, clips: [c.id] }, confidence: 0.6 });
-    if (template === "talk" && c.zoom === "none" && p.speech > 4.5)
+    if (template === "talk" && c.zoom === "none" && !c.keyframes && p.speech > 4.5)
       add(p, { code: "static", severity: "minor", evidence: `${p.speech.toFixed(1)} s of the speaker with no change of framing`, fix: "Push in slowly", op: { op: "zoom", value: "slow", clips: [c.id] }, confidence: 0.6 });
     for (const q of c.captions) {
       const seconds = (q.end - q.start) / (c.speed ?? 1), rate = q.text.length / Math.max(0.05, seconds);

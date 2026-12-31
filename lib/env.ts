@@ -67,6 +67,8 @@ export function config(env: Env = process.env) {
       transcribeTimeoutSec: num(env.TRANSCRIBE_TIMEOUT_SEC, 900, 3600) || 900,
     },
     mcpEnabled: flag(env.MCP_ENABLED),
+    // The only folders an AI app may import from. Empty means none.
+    mcpMediaDirs: s("MCP_MEDIA_DIRS").split(":").map(x => x.trim()).filter(Boolean),
   };
 }
 export type Config = ReturnType<typeof config>;

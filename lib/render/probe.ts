@@ -3,12 +3,18 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { config } from "../env.ts";
+import { runStoppable, signalHere, type RunOptions } from "../live/work.ts";
 
 // An explicit existing path wins; otherwise the binaries shipped by npm packages.
 const pick = (configured: string, bundled: string) => (configured && configured !== "ffmpeg" && configured !== "ffprobe" && existsSync(configured) ? configured : path.join(process.cwd(), bundled));
 export const ffmpegPath = () => pick(config().render.ffmpeg, "node_modules/ffmpeg-static/ffmpeg");
 export const ffprobePath = () => pick(config().render.ffprobe, "node_modules/ffprobe-static/bin/linux/x64/ffprobe");
-export const run = promisify(execFile);
+const plain = promisify(execFile);
+/** Inside a job the program can be stopped; elsewhere this is execFile. */
+export const run = ((file: string, args: string[], options?: RunOptions) => {
+  const signal = signalHere();
+  return signal ? runStoppable(file, args, signal, options) : plain(file, args, options as object);
+}) as unknown as typeof plain;
 export const ffmpeg = (args: string[]) => run(ffmpegPath(), ["-v", "error", "-y", ...args], { timeout: 180_000 });
 
 export async function inspect(file: string) {

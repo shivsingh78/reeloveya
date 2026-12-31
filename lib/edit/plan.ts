@@ -32,6 +32,7 @@ export const planSchema = z.strictObject({
       need: z.strictObject({ status: z.enum(["available", "missing", "generatable", "optional"]), what: z.string().max(200), fallback: z.string().max(120) }).optional(),
     }).optional(),
     tail: z.number().min(0).max(4).optional(),
+    keyframes: z.array(z.strictObject({ at: time, scale: z.number().min(1).max(3), x: z.number().min(0).max(1), y: z.number().min(0).max(1) })).min(1).max(20).optional(),
     track: z.array(z.tuple([time, z.number().min(0).max(1)])).max(8).optional(),
     callout: z.strictObject({ start: time, end: time, text: z.string().min(1).max(40) }).optional(),
     broll: z.strictObject({ mediaId: z.string().min(1), start: time, end: time }).optional(),
@@ -71,6 +72,7 @@ export function validatePlan(plan: unknown, projectId: string, media: EditMedia[
     // A longer crossfade would overlap speech from both clips: it only spans the padding.
     if (type === "crossfade" && (i === 0 || duration < 0.1 || duration > 2 * PAD || duration > Math.min(shown, previous) / 2)) bad(`clip ${c.id} has an invalid crossfade`);
     for (const id of c.scene?.assets ?? []) if (!media.some(x => x.id === id && x.projectId === projectId && x.role === "broll")) bad(`clip ${c.id} uses a picture that is not in this project`);
+    if (c.keyframes?.some((k, n) => n && k.at <= c.keyframes![n - 1].at)) bad(`the zoom keyframes of clip ${c.id} are not in order`);
     if (c.tail && i !== p.clips.length - 1) bad("only the last clip can hold an end card");
     for (const q of [c.callout, c.broll]) if (q && (q.end <= q.start || q.start < c.start - 0.01 || q.end > c.end + 0.01)) bad(`an overlay is outside clip ${c.id}`);
     if (c.broll && !media.some(x => x.id === c.broll!.mediaId && x.projectId === projectId && x.role === "broll")) bad(`clip ${c.id} uses B-roll that is not in this project`);
@@ -220,7 +222,7 @@ export function buildPlan(input: { projectId: string; aspect: Aspect; sources: S
   };
 }
 
-export async function makePlan(input: { projectId: string; aspect: Aspect; sources: Source[]; refs: EditReference[]; brief?: Brief; broll?: EditMedia[] }, llm?: LlmProvider): Promise<PlanBody & Pick<EditPlan, "planner" | "ai">> {
+export async function makePlan(input: { projectId: string; aspect: Aspect; sources: Source[]; refs: EditReference[]; brief?: Brief; broll?: EditMedia[]; rulesOnly?: boolean }, llm?: LlmProvider): Promise<PlanBody & Pick<EditPlan, "planner" | "ai">> {
   const started = Date.now();
   const brief = input.brief ?? {};
   // What the user typed for this edit outranks any reference.
@@ -235,7 +237,8 @@ export async function makePlan(input: { projectId: string; aspect: Aspect; sourc
   let planner: EditPlan["planner"] = { source: "fallback", ms: 0, note: "" };
   const ai: AiReport = { calls: 0, asked: 1, accepted: 0, retried: 0, failures: [], fallback: [] };
 
-  if (aiChoice() !== "ollama") planner.note = "Rule-based plan: AI_PROVIDER is not ollama, so no model was asked.";
+  if (input.rulesOnly) planner.note = "First timeline by rules: pauses and false starts removed. No model was asked.";
+  else if (aiChoice() !== "ollama") planner.note = "Rule-based plan: AI_PROVIDER is not ollama, so no model was asked.";
   else try {
     // Keep the prompt short: CPU inference. Long footage gets a style decision only.
     // Which parts to keep is only the model's to choose when there is a target length. Otherwise everything stays, so it
@@ -276,6 +279,6 @@ export async function makePlan(input: { projectId: string; aspect: Aspect; sourc
 
 /** The editable part of a stored plan, without its bookkeeping. */
 export function planBody(plan: EditPlan): PlanBody {
-  const { id: _i, version: _v, createdAt: _c, planner: _p, ai: _a, parentVersion: _pv, changes: _ch, feedback: _f, key: _k, ...body } = plan;
+  const { id: _i, version: _v, createdAt: _c, planner: _p, ai: _a, parentVersion: _pv, changes: _ch, feedback: _f, key: _k, restores: _r, redo: _u, ...body } = plan;
   return body;
 }

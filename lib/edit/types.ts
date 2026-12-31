@@ -8,6 +8,8 @@ export interface EditProject {
   approval?: Approval; // cleared by every new plan version
   roughApproval?: Approval;
   run?: number; // workflow thread number
+  /** What the owner lets an outside AI app read. Nothing until they say so in the editor. */
+  sharing?: { text: boolean; frames: boolean; by: string; at: string };
 }
 
 export interface MediaProbe {
@@ -72,6 +74,8 @@ export interface Clip {
   captions: Cue[]; // source time
   scene?: SceneSpec;
   tail?: number; // seconds the last frame is held, for the end card
+  /** Zoom set by hand: at a source time, how close (1 is the whole frame) and the point (0 to 1) that keeps its place. */
+  keyframes?: { at: number; scale: number; x: number; y: number }[];
   track?: [number, number][]; // [seconds from the clip start, cropX], to follow the speaker
 }
 export type ColorPreset = "none" | "natural" | "warm" | "cool" | "punchy";
@@ -91,11 +95,13 @@ export interface PlanBody {
 export interface AiReport { calls: number; asked: number; accepted: number; retried: number; failures: string[]; fallback: { scene: number; why: string }[] }
 export interface EditPlan extends PlanBody {
   id: string; version: number; createdAt: string;
-  planner: { source: "ollama" | "openai" | "fallback" | "feedback"; model?: string; ms: number; note: string };
+  planner: { source: "ollama" | "openai" | "fallback" | "feedback" | "agent" | "history"; model?: string; ms: number; note: string };
   /** What the model was asked and what it could not do, so a plan never hides that rules stood in for it. */
   ai?: AiReport;
   parentVersion?: number; changes?: string[]; feedback?: string;
   key?: string; // makes creation idempotent
+  restores?: number; // made by undo or redo: the version whose contents this is
+  redo?: number[]; // versions that were undone, latest last
 }
 /** Something the check of a finished preview measured or found in its plan. */
 export interface Finding {
@@ -108,4 +114,6 @@ export interface EditJob {
   createdAt: string; finishedAt?: string; attempts: number; progress: string; error?: string;
   planVersion?: number; file?: string; info?: { width: number; height: number; duration: number; sizeBytes: number; hasAudio: boolean; loudness?: number; warnings?: string[]; reusedClips?: number; findings?: Finding[]; score?: number };
   key?: string; feedback?: string; baseVersion?: number; ms?: number; estimatedCostUsd?: number;
+  timeline?: boolean; // after analysing, lay out a first timeline by rules when there is none
+  lease?: string; // names one run of the job: a run that was replaced can no longer write
 }

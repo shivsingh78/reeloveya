@@ -66,6 +66,14 @@ export function titleProblem(title: string, template: SceneSpec["template"], hea
   if (!anchored(title, heard, brand)) return "The title is not about what is said in this beat";
 }
 
+/** What a scene still needs so that it does not show an empty panel. */
+export function incomplete({ template, title, items, assets }: SceneSpec): string | undefined {
+  if (["hook", "strike", "wordmark", "callout", "lowerthird"].includes(template) && !title) return "That scene needs a headline";
+  if (["compare", "steps", "window"].includes(template) && (items?.length ?? 0) < 2 && !(template === "window" && assets?.length)) return "That scene needs at least two things to show, each said in this beat";
+  if (["flow", "channels", "checklist", "chat"].includes(template) && !items?.length && !(template === "chat" && assets?.length)) return "That scene needs words to show, each said in this beat";
+  if (template === "product" && !title && !assets?.length) return "A product card needs a title or a picture";
+}
+
 export interface Chosen { scene: SceneSpec; key?: string; refused?: string }
 
 /** One beat: the model's choice if it holds up, otherwise the plain fallback with the reason it was refused.
@@ -107,11 +115,9 @@ export function accept(choice: BeatChoice | undefined, beat: Clip, index: number
     if (!said.length) return plain("A counter needs a figure that is said");
     scene.value = Math.max(...said);
   }
-  if (["hook", "strike", "wordmark", "callout", "lowerthird"].includes(template) && !scene.title) return plain("That scene needs a headline");
+  const lacking = incomplete(scene);
+  if (lacking) return plain(lacking);
   if (template === "wordmark" && !(bare(brand) && bare(scene.title!).includes(bare(brand)))) return plain("The brand layout is only for the brand's own name");
-  if (["compare", "steps", "window"].includes(template) && (scene.items?.length ?? 0) < 2) return plain("That scene needs at least two things to show, each said in this beat");
-  if (["flow", "channels", "checklist", "chat"].includes(template) && !scene.items) return plain("That scene needs words to show, each said in this beat");
-  if (template === "product" && !scene.title && !scene.assets) return plain("A product card needs a title or a picture");
   if (template === "broll" && !scene.assets) return plain("No unused uploaded picture fits this beat");
   return { scene: withNeed(scene, choice, ctx), key: choice.highlight.trim() || undefined };
 }

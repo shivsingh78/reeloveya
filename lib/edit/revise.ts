@@ -1,6 +1,6 @@
 /** Feedback becomes a short list of typed operations applied to the existing timeline. Everything a
  *  request does not mention stays exactly as it was. */
-import { keyword, sceneFor, type Context } from "./director.ts";
+import { keyword, phrases, sceneFor, type Context } from "./director.ts";
 import { AppError } from "../store.ts";
 import { calloutsFor } from "./context.ts";
 import { cropFor, cuesFor, planDuration } from "./timeline.ts";
@@ -11,6 +11,9 @@ export type Op =
   | { op: "removeClips"; clips: string[] }
   | { op: "trimClip"; clip: string; start: number; end: number }
   | { op: "cutRange"; from: number; to: number }
+  | { op: "cutSource"; from: number; to: number; mediaId?: string }
+  | { op: "split"; at: number; mediaId?: string }
+  | { op: "keyframes"; clip: string; points: NonNullable<Clip["keyframes"]> }
   | { op: "move"; clip: string; to: number }
   | { op: "restore"; reason: "silence" | "cuts" }
   | { op: "captions"; enabled?: boolean; position?: "top" | "middle" | "bottom"; size?: "medium" | "large"; animation?: "none" | "rise" | "word" }
@@ -123,8 +126,13 @@ const outLength = (c: Clip) => (c.end - c.start) / (c.speed ?? 1);
 const clampCues = (c: Clip, start: number, end: number) =>
   c.captions.filter(q => q.end > start + 0.05 && q.start < end - 0.05).map(q => {
     const from = round(Math.max(start, q.start)), to = round(Math.min(end, q.end));
+    // Only the words still heard stay on screen. Text a person has edited no longer matches the words, so it is kept whole.
+    if (q.words && (from > q.start || to < q.end) && q.words.map(w => w.word).join(" ") === q.text) {
+      const words = q.words.filter(w => (w.start + w.end) / 2 >= start && (w.start + w.end) / 2 < end);
+      if (words.length < q.words.length) q = { ...q, words, text: words.map(w => w.word).join(" ") };
+    }
     return { ...q, start: from, end: to, ...(q.words ? { words: q.words.map(w => ({ ...w, start: Math.min(to, Math.max(from, w.start)), end: Math.min(to, Math.max(from, w.end)) })) } : {}) };
-  });
+  }).filter(q => q.text);
 /** A callout or B-roll stays only as far as the trimmed clip still covers it. */
 function keepOverlays(c: Clip): Clip {
   for (const k of ["callout", "broll"] as const) {
@@ -166,7 +174,8 @@ export function applyOps(input: PlanBody, ops: Op[], sources: Source[], about = 
       const start = round(Math.max(0, o.start)), end = round(Math.min(media.probe.duration, o.end));
       if (end - start < 0.3) fail("A clip cannot be shorter than 0.3 s.");
       const captions = start >= c.start && end <= c.end ? clampCues(c, start, end) : c.captions.length ? cuesFor(by.get(c.mediaId)!.analysis, start, end) : [];
-      Object.assign(c, { start, end, captions });
+      if (start !== c.start) delete c.track; // its times count from the start of the clip
+      Object.assign(c, { start, end, captions, ...(c.framing === "crop" ? { cropX: cropFor(media, by.get(c.mediaId)!.analysis, body.aspect, start, end) } : {}) });
       keepOverlays(c);
       changes.push(`Trimmed clip ${o.clip.slice(1)} to ${start}–${end} s`);
     } else if (o.op === "cutRange") {
@@ -188,6 +197,29 @@ export function applyOps(input: PlanBody, ops: Op[], sources: Source[], about = 
       if (!out.length) fail("That would remove every clip.");
       body.clips = out;
       changes.push(`Cut ${round(o.from)}–${round(o.to)} s of the video`);
+    } else if (o.op === "cutSource" || o.op === "split") {
+      const from = o.op === "split" ? o.at : o.from, to = o.op === "split" ? o.at : o.to;
+      if (o.op === "cutSource" && !(to > from)) fail("The time range is empty.");
+      const media = o.mediaId ?? body.clips[0].mediaId, out: Clip[] = [];
+      let hits = 0;
+      for (const c of body.clips) {
+        const a = Math.max(c.start, from), b = Math.min(c.end, to);
+        if (c.mediaId !== media || (o.op === "split" ? from <= c.start || from >= c.end : b - a <= 0.02)) { out.push(c); continue; }
+        if (o.op === "split" && (from - c.start < 0.3 || c.end - from < 0.3)) fail(`A split at ${from} s would leave a piece shorter than 0.3 s in clip ${c.id.slice(1)}.`);
+        hits++;
+        const head = a - c.start >= 0.3 ? part(c, c.start, a, c.id) : undefined;
+        const tail = c.end - b >= 0.3 ? { ...part(c, b, c.end, head ? fresh() : c.id), ...(head ? { transition: { type: "cut" as const, duration: 0 } } : {}) } : undefined;
+        if (o.op === "cutSource") forget({ ...c, start: head ? round(a) : c.start, end: tail ? round(b) : c.end });
+        out.push(...[head, tail].filter(x => !!x));
+      }
+      if (!hits) fail(o.op === "split" ? `No clip is playing ${from} s of the footage.` : `Nothing between ${from} and ${to} s of the footage is in the video.`);
+      if (!out.length) fail("That would remove every clip.");
+      body.clips = out;
+      changes.push(o.op === "split" ? `Split at ${round(from)} s of the footage` : `Cut ${round(from)}–${round(to)} s of the footage`);
+    } else if (o.op === "keyframes") {
+      const [c] = pick([o.clip]);
+      if (o.points.length) { c.keyframes = [...o.points].sort((a, b) => a.at - b.at); c.zoom = "none"; } else delete c.keyframes;
+      changes.push(o.points.length ? `${o.points.length} zoom keyframes on clip ${o.clip.slice(1)}` : `Zoom keyframes removed from clip ${o.clip.slice(1)}`);
     } else if (o.op === "move") {
       const [c] = pick([o.clip]);
       body.clips = body.clips.filter(x => x !== c);
@@ -228,7 +260,7 @@ export function applyOps(input: PlanBody, ops: Op[], sources: Source[], about = 
       for (const c of pick(o.clips)) c.transition = { type: o.type, duration: o.type === "cut" ? 0 : 0.25 };
       changes.push(`Transition ${o.type}${which(o.clips)}`);
     } else if (o.op === "zoom") {
-      pick(o.clips).forEach((c, i) => { c.zoom = o.value === "punch" && !o.clips?.length ? (i % 2 ? "punch" : "none") : o.value; });
+      pick(o.clips).forEach((c, i) => { delete c.keyframes; c.zoom = o.value === "punch" && !o.clips?.length ? (i % 2 ? "punch" : "none") : o.value; });
       changes.push(`Zoom ${o.value}${which(o.clips)}`);
     } else if (o.op === "speed") {
       const value = Math.min(2, Math.max(0.75, o.value));
@@ -371,6 +403,8 @@ function settle(body: PlanBody) {
     const d = i ? round(Math.min(0.25, outLength(c) / 2, outLength(body.clips[i - 1]) / 2)) : 0;
     c.transition = d >= 0.1 ? { type: "crossfade", duration: d } : { type: "cut", duration: 0 };
   });
+  // Lines that came straight from the transcript are cut to the short ones an edit shows.
+  if (body.stage === "edit") for (const c of body.clips) c.captions = c.captions.flatMap(q => { const p = phrases([q]); return p.length > 1 ? p.map(x => ({ ...x, key: keyword(x.text) })) : [q]; });
   body.sources = [...new Set(body.clips.map(c => c.mediaId))];
   body.removed = body.removed.slice(-500);
 }
