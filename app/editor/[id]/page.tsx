@@ -58,6 +58,10 @@ export default function Workspace() {
   const approved = data.project.approval?.version;
   const rough = plan?.stage === "rough";
   const spoken = (plan?.clips ?? []).flatMap(c => c.captions.map(q => ({ mediaId: c.mediaId, start: q.start, end: q.end, text: q.text })));
+  const heard = new Map(data.analyses.map(a => [a.mediaId, a.transcript.segments.flatMap(s => s.words)]));
+  // Words of a line the speech model was unsure of, while the line still says what it heard.
+  const unsure = (q: { mediaId: string; start: number; end: number; text: string }) =>
+    (heard.get(q.mediaId) ?? []).filter(w => (w.p ?? 1) < 0.5 && w.start >= q.start - 0.05 && w.start < q.end && q.text.includes(w.word)).map(w => w.word);
   const roughVersions = data.plans.filter(p => p.stage === "rough");
   const assetName = (id: string) => data.media.find(m => m.id === id)?.name ?? "removed file";
   const label = (v: number) => `Version ${v}${data.plans.find(p => p.version === v)?.stage === "rough" ? " (rough cut)" : ""}`;
@@ -264,7 +268,10 @@ export default function Workspace() {
                   const hit = placed.find(p => p.c.mediaId === q.mediaId && q.start >= p.c.start - 0.05 && q.start < p.c.end);
                   if (player.current && hit) { player.current.currentTime = hit.from + q.start - hit.c.start; player.current.play(); }
                 }}>{secs(q.start)}</button>
-                <input className="field" aria-label={`Words at ${secs(q.start)}`} maxLength={300} value={lines[i] ?? q.text} disabled={!canChange} onChange={e => setLines(x => ({ ...x, [i]: e.target.value }))} />
+                <span className="min-w-0 flex-1">
+                  <input className="field" aria-label={`Words at ${secs(q.start)}`} maxLength={300} value={lines[i] ?? q.text} disabled={!canChange} onChange={e => setLines(x => ({ ...x, [i]: e.target.value }))} />
+                  {unsure(q).length > 0 && <span className="block text-xs text-amber-300">Check: {unsure(q).join(", ")}</span>}
+                </span>
               </li>
             ))}
           </ol>

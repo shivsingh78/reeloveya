@@ -16,7 +16,7 @@ export interface MediaProbe {
 export interface EditMedia {
   id: string; projectId: string; role: "raw" | "reference" | "broll"; name: string; file: string; sha256: string; sizeBytes: number; createdAt: string; probe: MediaProbe;
 }
-export interface Word { start: number; end: number; word: string }
+export interface Word { start: number; end: number; word: string; p?: number } // p: how sure the speech model was
 export interface Transcript {
   status: "done" | "unavailable" | "failed" | "no-audio" | "unreliable"; detail: string; model?: string; version?: number; language?: string;
   segments: { start: number; end: number; text: string; words: Word[] }[];

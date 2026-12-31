@@ -37,8 +37,7 @@ export function config(env: Env = process.env) {
     aiProvider: s("AI_PROVIDER").toLowerCase(),
     ollama: {
       baseUrl: s("OLLAMA_BASE_URL", "http://127.0.0.1:11434"), model: s("OLLAMA_MODEL", "qwen3:4b-instruct"),
-      // Capped below Node's own 300 s response timeout.
-      timeoutSec: num(env.OLLAMA_TIMEOUT_SEC, 180, 290) || 180, numCtx: Math.max(2048, Math.floor(num(env.OLLAMA_NUM_CTX, 4096, 8192))),
+      timeoutSec: num(env.OLLAMA_TIMEOUT_SEC, 600, 1800) || 600, numCtx: Math.max(2048, Math.floor(num(env.OLLAMA_NUM_CTX, 4096, 8192))),
       numThread: Math.floor(num(env.OLLAMA_NUM_THREAD, 0, 64)), // 0 = Ollama decides
     },
     openai: {

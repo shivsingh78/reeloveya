@@ -23,6 +23,17 @@ async function oneAtATime<T>(fn: () => Promise<T>): Promise<T> {
   try { return await run; } finally { q.queued--; }
 }
 
+/** Joins the streamed pieces; the last one carries the counts. */
+function collect(raw: string): any {
+  let content = "", last: any = null;
+  for (const line of raw.split("\n")) {
+    if (!line.trim()) continue;
+    try { last = JSON.parse(line); } catch { continue; }
+    content += last?.message?.content ?? "";
+  }
+  return last && { ...last, message: { ...last.message, content } };
+}
+
 export interface OllamaOptions { baseUrl: string; model: string; timeoutSec: number; numCtx: number; numThread?: number; keepAlive?: string | number }
 
 export function ollamaProvider(o: OllamaOptions, fetcher: typeof fetch = fetch): LlmProvider {
@@ -36,7 +47,7 @@ export function ollamaProvider(o: OllamaOptions, fetcher: typeof fetch = fetch):
           method: "POST", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(o.timeoutSec * 1000),
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            model: req.model, stream: false, think: false, format: req.schema,
+            model: req.model, stream: true, think: false, format: req.schema,
             keep_alive: o.keepAlive ?? "2m", // free the memory soon, so rendering has room
             options: { num_ctx: o.numCtx, num_predict: req.maxOutputTokens, temperature: 0.5, ...(o.numThread ? { num_thread: o.numThread } : {}) },
             messages: [
@@ -45,7 +56,8 @@ export function ollamaProvider(o: OllamaOptions, fetcher: typeof fetch = fetch):
             ],
           }),
         });
-        data = await res.json().catch(() => null);
+        // Streamed, so a slow generation is not cut off by the client's wait for a first reply.
+        data = collect(await res.text());
       } catch (e: any) {
         if (e?.name === "TimeoutError" || e?.name === "AbortError") throw new LlmError(`Ollama took longer than ${o.timeoutSec} seconds. Try a shorter duration or raise OLLAMA_TIMEOUT_SEC.`);
         // A dropped connection means the server was there and died; anything else means it was not reachable.

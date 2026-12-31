@@ -26,7 +26,7 @@ for c in chunks:
         temperature=0.0, condition_on_previous_text=False, initial_prompt=prompt, **extra)[0], audio[c["start"]:c["end"]])
     unheard += failed
     out += [{"start": offset + s.start, "end": offset + s.end, "text": s.text.strip(),
-             "words": [{"start": offset + w.start, "end": offset + w.end, "word": w.word.strip()} for w in (s.words or [])]}
+             "words": [{"start": offset + w.start, "end": offset + w.end, "word": w.word.strip(), "p": round(w.probability, 2)} for w in (s.words or [])]}
             for s in segments]
 print(f"language={language} chunks={len(chunks)} unheard={unheard}", file=sys.stderr)
 print(json.dumps(out))

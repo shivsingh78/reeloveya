@@ -250,7 +250,7 @@ export async function makePlan(input: { projectId: string; aspect: Aspect; sourc
     // What the user wrote or what was measured wins over the model.
     choice = {
       keep: listable && brief.targetSec ? v.keep : choice.keep, rationale: v.rationale,
-      captionPosition: style.captionPosition ?? v.captionPosition, captionSize: style.captionSize ?? v.captionSize,
+      captionPosition: style.captionPosition ?? choice.captionPosition, captionSize: style.captionSize ?? v.captionSize,
       transition: style.transition ?? v.transition, zoom: style.zoom ?? (style.pace === "fast" ? "punch" : v.zoom),
     };
     planner = { source: "ollama", model: result.model, ms: 0, note: v.rationale };

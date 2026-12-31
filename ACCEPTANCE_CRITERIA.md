@@ -3,12 +3,12 @@
 A box is ticked only when demonstrated with real output, with the evidence noted. Mocked tests do not count.
 
 ## Phase 1: engine and footage understanding
-- [ ] IMG_7417 from upload to export **in the browser** with real local models
+- [x] IMG_7417 from upload to export **in the browser** with real local models (2026-12-31, 9.5 min; creative quality poor)
 - [ ] Two more authorised videos on other topics, same way (**needs the videos**)
-- [ ] A restarted or reworded first take is removed without any video-specific text
+- [x] A restarted or reworded first take is removed without any video-specific text (real run, 0.7–4.1 s)
 - [ ] Words the speech model was unsure of are pointed out for correction
 - [x] Speech models compared on real audio (`IMPLEMENTATION_PLAN.md`, measurements)
-- [ ] Export 1080×1920 H.264/AAC, picture and sound in step, frames inspected
+- [x] Export 1080×1920 H.264/AAC, picture and sound in step, frames inspected (one video; not heard)
 
 ## Phase 2: canonical timeline and workspace
 - [ ] Several tracks in one validated model; existing projects still open

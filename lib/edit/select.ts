@@ -44,6 +44,32 @@ function isRetake(first: string, next: string) {
   return same >= Math.max(3, Math.ceil(a.length * 0.8));
 }
 
+/** A take begun again: the same opening words come round shortly after and carry on. The first attempt, from
+ *  its start up to the restart, is what was abandoned. Parallel phrasing ("if you want to grow, if you want to
+ *  save") shares too few words to count. */
+export function restarts(words: Word[]): [number, number][] {
+  const plain = words.map(w => tokens(w.word).join(""));
+  // How much of the first attempt comes round again, in order. An abandoned take is mostly repeated;
+  // a parallel sentence shares only its frame.
+  const repeated = (i: number, j: number) => {
+    const a = plain.slice(i, j), b = plain.slice(j, j + a.length + 3);
+    let row = new Array(b.length + 1).fill(0);
+    for (const x of a) { const next = [0]; b.forEach((y, k) => next.push(x && x === y ? row[k] + 1 : Math.max(next[k], row[k + 1]))); row = next; }
+    return row[b.length] / a.length;
+  };
+  const out: [number, number][] = [];
+  for (let i = 0; i < words.length; i++) {
+    // Seven words at least: shorter echoes are usually a list or a refrain.
+    for (let j = i + 7; j < Math.min(words.length - 2, i + 40); j++) {
+      if (!plain[i] || ![0, 1, 2].every(k => plain[i + k] === plain[j + k]) || repeated(i, j) < 0.75) continue;
+      out.push([i ? (words[i - 1].end + words[i].start) / 2 : words[i].start, (words[j - 1].end + words[j].start) / 2]);
+      i = j - 1;
+      break;
+    }
+  }
+  return out;
+}
+
 /** Word-level waste inside one unit: fillers and immediately repeated phrases, cut only where there is a gap. */
 function inside(s: Segment, a: MediaAnalysis): Dropped[] {
   const w = wordsIn(a, s.start, s.end), out: Dropped[] = [];
@@ -78,10 +104,13 @@ export function refine(segments: Segment[], sources: Source[]): { units: Segment
       if (before?.mediaId === u.mediaId && !/[.?!।]$/.test(before.text.trim())) drop(i - 1, "false start");
     } else if (all[i + 1]?.mediaId === u.mediaId && isRetake(u.text, all[i + 1].text)) drop(i, "repeated");
   });
+  // Looked for across the whole recording: an abandoned take often runs over a pause.
+  const again = new Map(sources.map(s => [s.media.id, restarts(s.analysis.transcript.segments.flatMap(t => t.words))]));
   const units: Segment[] = [];
   all.forEach((u, i) => {
     if (gone.has(i)) return;
-    const cuts = inside(u, by.get(u.mediaId)!);
+    const retaken = again.get(u.mediaId)!.map(([s, e]) => ({ mediaId: u.mediaId, start: round(Math.max(u.start, s)), end: round(Math.min(u.end, e)), reason: "false start" as const })).filter(d => d.end - d.start >= 0.12);
+    const cuts = [...inside(u, by.get(u.mediaId)!).filter(c => !retaken.some(r => c.start < r.end && c.end > r.start)), ...retaken].sort((a, b) => a.start - b.start);
     dropped.push(...cuts);
     let from = u.start;
     for (const c of [...cuts, { start: u.end, end: u.end }]) {

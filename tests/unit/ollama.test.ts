@@ -7,7 +7,7 @@ import { env, tempData } from "./helpers";
 const dir = tempData("ollama");
 import { startMockOllama } from "../mock-ollama.mjs";
 import { aiChoice, providerStatuses } from "../../lib/env";
-import { loopbackUrl, ollamaHealth } from "../../lib/ai/ollama";
+import { loopbackUrl, ollamaHealth, ollamaProvider } from "../../lib/ai/ollama";
 import { analyzeInsight, addInsight } from "../../lib/insights";
 import { assertRenderable, createScript, regenerateScene, transition } from "../../lib/scripts";
 import { enqueueRender } from "../../lib/render/queue";
@@ -38,7 +38,7 @@ test("English, Hindi and Hinglish scripts with zero budgets: free, labelled, DRA
   assert.ok(db.aiCalls.every(c => c.provider === "ollama" && c.usd === 0 && c.ms! >= 0));
   const sent = mock.requests[0];
   assert.equal(sent.think, false);
-  assert.equal(sent.stream, false);
+  assert.equal(sent.stream, true);
   assert.equal(sent.options.num_ctx, 4096);
   assert.equal(sent.format.additionalProperties, false);
 });
@@ -112,4 +112,10 @@ test("only loopback endpoints; health reports server and model", async () => {
   assert.deepEqual([(await ollamaHealth()).running, (await ollamaHealth()).modelInstalled], [true, true]);
   set({ OLLAMA_BASE_URL: stopped.url });
   assert.equal((await ollamaHealth()).running, false);
+});
+
+test("a streamed reply is joined, and the counts come from its last piece", async () => {
+  const pieces = [{ message: { content: '{"a":' } }, { message: { content: "1}" } }, { message: { content: "" }, done: true, done_reason: "stop", prompt_eval_count: 7, eval_count: 3 }];
+  const provider = ollamaProvider({ baseUrl: "http://127.0.0.1:11434", model: "m", timeoutSec: 5, numCtx: 2048 }, (async () => new Response(pieces.map(p => JSON.stringify(p)).join("\n") + "\n")) as any);
+  assert.deepEqual(await provider.complete({ model: "m", system: "s", user: "u", schemaName: "x", schema: {}, maxOutputTokens: 9 }), { text: '{"a":1}', inputTokens: 7, outputTokens: 3 });
 });

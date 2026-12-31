@@ -44,6 +44,10 @@ test("accepted items land on their words, and every beat states what it has or l
   const shown = accept(choice({ template: "broll", file: "soil.jpg" }), beat(2), 2, said, ctx, []).scene;
   assert.deepEqual([shown.assets, shown.need!.status], [["b1"], "available"]);
   assert.equal(accept(choice({ template: "talk", picture: "A photo of a yellow leaf" }), beat(3), 3, said, { assets: [] }, []).scene.need!.status, "optional");
+  // A photo does not replace a screen, and the brand layout is only for the brand.
+  assert.equal(accept(choice({ template: "window", title: "Soil", items: ["finger"], file: "soil.jpg" }), beat(2), 2, said, ctx, []).scene.assets, undefined);
+  assert.equal(accept(choice({ template: "window", title: "Soil" }), beat(2), 2, said, ctx, []).scene.template, "talk", "an empty screen is not drawn");
+  assert.equal(accept(choice({ template: "wordmark", title: "Noon sun" }), beat(4), 4, said, { brief: { brand: "Leaf Co" }, assets: [] }, []).scene.template, "talk");
   // Choices the templates cannot carry out fall back instead of drawing an empty scene.
   for (const bad of [{ template: "counter" as const }, { template: "broll" as const, file: "missing.jpg" }, { template: "hook" as const, title: "Plants" }]) assert.equal(accept(choice(bad), beat(3), 3, said, { assets: [] }, []).scene.template, "talk", bad.template);
   assert.equal(accept(choice({ template: "flow", items: ["pot"] }), beat(4), 4, said, ctx, ["flow"]).scene.template, "talk");

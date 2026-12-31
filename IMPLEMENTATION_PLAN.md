@@ -33,9 +33,26 @@ Ask the owner before: paid calls, downloading models, pushing, deploying, or a c
 | Speech `large-v3-turbo` (language auto) | translated into English: unusable |
 | `qwen3:4b-instruct`, 5-beat storyboard, idle machine | 43 s (1867 tokens in, 391 out, 9 tok/s) |
 | Same model while memory was swapping | over 290 s, timed out |
-| Unit tests | 72 pass, 93 s |
+| Unit tests | 74 pass |
+| **IMG_7417 in the browser, real models, no corrections** | rough cut 3.3 min, edit 4.4 min, export 1.8 min; 9.5 min total, no page errors |
 
 The speech error compares consonant skeletons with the benchmark's corrected lines, on one clip.
+
+## Result of the first uncorrected run (2026-12-31)
+
+Export: 1080×1920, 30 fps, H.264/AAC, 47.1 s, -15.2 LUFS, decodes cleanly. The abandoned first take was removed
+automatically. 3 of 198 words were flagged as unsure, although there are more wrong words than that.
+
+**The edit is clearly weaker than the hand-corrected rules run and the benchmark.** The 4B model skipped a beat, had
+5 of 14 choices refused and titled scenes poorly. Three defects its choices exposed are now blocked in code (captions
+moved mid-frame, photos replacing drawn screens, brand layout for other words, plus empty screens). Those fixes were
+checked by re-rendering the stored edit, not by a new model run. Captions are in Devanagari and contain errors.
+
+## Next
+
+1. Connect the critic to the workflow, with limited automatic fixing (phase 5 code, already written).
+2. Per-beat approve, edit, reject and asset upload.
+3. Canonical multi-track timeline (phase 2): changes stored projects, so agree the design first.
 
 ## Blockers
 

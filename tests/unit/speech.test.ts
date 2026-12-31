@@ -4,7 +4,7 @@ import "../block-external.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { fitTarget, sentences } from "../../lib/edit/select";
+import { fitTarget, restarts, sentences } from "../../lib/edit/select";
 import { applyOps } from "../../lib/edit/revise";
 import { reliability } from "../../lib/edit/transcribe";
 
@@ -58,4 +58,16 @@ test("the handful of words from a failed decode is still discarded, with the sam
   const out = reliability(few, [], 50);
   assert.equal(out.status, "unreliable");
   assert.equal(out.version, 2);
+});
+
+test("a take that is begun again loses the first attempt; parallel phrasing is kept", () => {
+  const said = (text: string) => text.split(" ").map((word, i) => ({ word, start: i * 0.4, end: i * 0.4 + 0.3 }));
+  const twice = said("so today I am going to show you a new so today I am going to show you my garden");
+  const [cut, ...more] = restarts(twice);
+  assert.equal(more.length, 0);
+  assert.equal(cut[0], 0);
+  assert.equal(twice.filter(w => w.start >= cut[1]).map(w => w.word).join(" "), "so today I am going to show you my garden");
+  // A changed word in the second attempt is still the same take.
+  assert.equal(restarts(said("अभी मैंने अपने फ़ोन से एक खास फोटो ली अभी मैंने अपने फ़ोन से एक फोटो ली है")).length, 1);
+  for (const fine of ["the photo is going out too, the price is going out too, the discount is going out too", "साथ में इमेज भी जा रही है, प्राइस भी जा रहा है, डिसकाउंट भी जा रहा है,", "if you want to grow your shop if you want to save your time", "we water the plants and we feed the plants every week", "आप यहाँ से खरीद सकते हैं आप यहाँ से पूछ सकते हैं"]) assert.deepEqual(restarts(said(fine)), [], fine);
 });

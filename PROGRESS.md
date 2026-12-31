@@ -36,6 +36,11 @@
 - [ ] Not done: music and sound effects, full-screen graphic cutaways, zoom into cards, automatic detection of a reworded retake
 - [ ] Caption timing after correction is spread over each line (median 0.10 s, 90th percentile 0.27 s from hand timings)
 
+## Studio brief, phase 1 (2026-12-31)
+- [x] Restarted-take removal, unsure-word flags, streamed local model replies, spoken-language setting
+- [x] Real browser run of IMG_7417 with no corrections; results and limits in `IMPLEMENTATION_PLAN.md`
+- [ ] Creative quality with the 4B model is poor; two more real videos are needed
+
 ## Live verification (2026-12-30)
 - [x] Apify: one Reel and its owner's profile imported; all four metrics present
 - [x] Sarvam `bulbul:v3`: Hinglish voiceover, 15 s 1080x1920 render with audio

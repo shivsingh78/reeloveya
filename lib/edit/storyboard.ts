@@ -5,7 +5,8 @@ import { bare, namedPictures, sceneFor, wordsOf, type Context } from "./director
 import { TEMPLATES, type Clip, type EditMedia, type SceneSpec } from "./types.ts";
 
 export const BATCH = 5;
-const PICTURED = ["product", "checklist", "broll", "window", "chat"];
+// A photograph never stands in for a screen or a chat: those take a screenshot the person uploads to that beat.
+const PICTURED = ["product", "checklist", "broll"];
 
 export const beatChoice = z.object({
   n: z.number().int(),
@@ -61,12 +62,12 @@ export function accept(choice: BeatChoice | undefined, beat: Clip, index: number
   const timed = texts.map((text, i) => ({ text, at: Math.round(Math.max(beat.start, Math.min(beat.end - 0.05, at(text, i))) * 1000) / 1000 }));
 
   const named = ctx.assets.filter(a => !a.probe.duration && (a.name === choice.file));
-  const assets = named.length ? named.map(a => a.id) : PICTURED.includes(template) ? namedPictures(beat.captions, ctx.assets) : [];
+  const assets = !PICTURED.includes(template) ? [] : named.length ? named.map(a => a.id) : namedPictures(beat.captions, ctx.assets);
   const scene: SceneSpec = {
     template, layout: ["talk", "hook", "strike", "flow", "channels", "callout", "lowerthird"].includes(template) ? "full"
       // A full-screen graphic hides the speaker, so never to open the video and never twice running.
       : choice.fullScreen && index > 0 && !previous.at(-1)?.endsWith(":card") ? "card" : "split",
-    ...(title ? { title: title.slice(0, 60) } : {}), ...(timed.length ? { items: timed } : {}), ...(assets.length && template !== "talk" ? { assets: assets.slice(0, 9) } : {}),
+    ...(title ? { title: title.slice(0, 60) } : {}), ...(timed.length ? { items: timed } : {}), ...(assets.length ? { assets: assets.slice(0, 9) } : {}),
     reason: "Chosen by the model from what is said",
   };
   if (template === "counter") {
@@ -75,7 +76,9 @@ export function accept(choice: BeatChoice | undefined, beat: Clip, index: number
     scene.value = Number(number);
   }
   if (["hook", "strike", "wordmark", "callout", "lowerthird"].includes(template) && !scene.title) return plain("That scene needs a headline");
-  if (["compare", "steps"].includes(template) && (scene.items?.length ?? 0) < 2) return plain("That scene needs at least two things to show");
+  const brand = bare(ctx.brief?.brand ?? "");
+  if (template === "wordmark" && !(brand && bare(scene.title!).includes(brand))) return plain("The brand layout is only for the brand's own name");
+  if (["compare", "steps", "window"].includes(template) && (scene.items?.length ?? 0) < 2) return plain("That scene needs at least two things to show");
   if (["flow", "channels", "checklist", "chat"].includes(template) && !scene.items) return plain("That scene needs words to show");
   if (template === "broll" && !scene.assets) return plain("No uploaded picture fits this beat");
   return { scene: withNeed(scene, choice, ctx), key: choice.highlight.trim() || undefined };
