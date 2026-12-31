@@ -28,6 +28,10 @@
 - [ ] With no target length, the local model may still drop footage mid-thought
 - [ ] Word captions, callouts, punch-ins, B-roll and clip reuse: only punch-ins and captions seen on real footage
 
+## Phase 0 editor quality (2026-12-31)
+- [x] Found defects fixed with a regression test each; measured before and after in `docs/PHASE0_REPORT.md`
+- [ ] Creative quality is not clearly better: no visual in the first 20 s, uploaded pictures unused
+
 ## Two-stage editing upgrade (2026-12-31)
 - [x] Rough cut approval, then composed edit approval; transcript correction; storyboard cards; per-scene revision
 - [x] Real `IMG_7417.MOV`: 14 scenes, 1080x1920 30 fps export, speech within 0.1 ms of the source, 13 of 14 scenes reused on a one-scene change

@@ -50,7 +50,10 @@ checked by re-rendering the stored edit, not by a new model run. Captions are in
 
 ## Next
 
-1. Connect the critic to the workflow, with limited automatic fixing (phase 5 code, already written).
+Phase 0 is done: `docs/PHASE0_REPORT.md`. The critic is connected. The proposed next step, awaiting approval, is
+`docs/MCP_PLAN.md`.
+
+1. Flat openings: the local model now plays safe and adds nothing for the first 20 s.
 2. Per-beat approve, edit, reject and asset upload.
 3. Canonical multi-track timeline (phase 2): changes stored projects, so agree the design first.
 
