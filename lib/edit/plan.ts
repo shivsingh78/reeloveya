@@ -1,4 +1,5 @@
 /** Editing plans. The model picks segments and style from a closed set; code owns every timestamp. */
+import { pauseCuts } from "./pauses.ts";
 import { z } from "zod";
 import { runTask } from "../ai/service.ts";
 import { data as block } from "../ai/prompts.ts";
@@ -28,6 +29,7 @@ export const planSchema = z.strictObject({
     scene: z.strictObject({
       template: z.enum(TEMPLATES), layout: z.enum(LAYOUTS), title: z.string().max(60).optional(), value: z.number().int().min(0).max(1_000_000_000).optional(),
       items: z.array(z.strictObject({ text: z.string().max(30), at: time })).max(4).optional(), assets: z.array(z.string()).max(9).optional(), reason: z.string().max(120),
+      need: z.strictObject({ status: z.enum(["available", "missing", "generatable", "optional"]), what: z.string().max(200), fallback: z.string().max(120) }).optional(),
     }).optional(),
     tail: z.number().min(0).max(4).optional(),
     track: z.array(z.tuple([time, z.number().min(0).max(1)])).max(8).optional(),
@@ -88,10 +90,12 @@ export function segmentsOf(sources: Source[], removeSilence: boolean): { segment
     if (media.probe.hasAudio && removeSilence) {
       let from = 0;
       spans = [];
-      for (const [s, e] of analysis.silences) { if (s > from) spans.push([from, s]); from = Math.max(from, e); }
+      const words = analysis.transcript.segments.flatMap(s => s.words);
+      for (const [s, e] of pauseCuts(words, analysis.silences, analysis.pauses ?? [], d)) { if (s > from) spans.push([from, s]); from = Math.max(from, e); }
       if (from < d) spans.push([from, d]);
-      spans = spans.filter(([s, e]) => e - s > 0.1).map(([s, e]) => [Math.max(0, s - PAD), Math.min(d, e + PAD)]);
-      spans.push(...analysis.transcript.segments.map(s => [Math.max(0, s.start - 0.05), Math.min(d, s.end + 0.05)] as [number, number]));
+      spans = spans.filter(([s, e]) => e - s > 0.1);
+      // Speech is never removed because it was quiet. Without word times the transcript line is the guide.
+      spans.push(...(words.length ? words : analysis.transcript.segments).map(s => [Math.max(0, s.start - 0.05), Math.min(d, s.end + 0.05)] as [number, number]));
       if (!spans.length) limitations.push(`${media.name}: the whole track is below the silence level, so nothing was removed.`);
     } else {
       // No audio to guide the cuts: keep everything, divided at scene changes.

@@ -33,17 +33,19 @@ export function sceneHtml(segments: Segment[], size: { width: number; height: nu
     if (s && s.template !== "talk") {
       const id = `g${n}`, items = s.items ?? [], first = items[0] ? at(items[0].at) : t0 + 0.3;
       const panel = s.layout === "split" ? "panel cream" : s.layout === "card" ? "cover red" : "over";
-      const img = (i: number, cls = "") => assets[i] ? `<img class="${cls}" src="${esc(assets[i])}" alt="">` : `<div class="${cls} ph">Product photo</div>`;
+      const img = (i: number, cls = "") => assets[i] ? `<img class="${cls}" src="${esc(assets[i])}" alt="">` : "";
       const title = s.title ? esc(s.title) : "";
       let body = "";
       if (s.template === "hook") body = `<div class="pill big" id="${id}">${title.replace("→", "<em>→</em>")}</div>`;
       else if (s.template === "strike") body = `<div class="pill big" id="${id}">${title}<i class="strike" id="${id}x"></i></div>`;
       else if (s.template === "flow" || s.template === "channels") body = `<div class="row">${items.map((it, i) => `<div class="pill" id="${id}i${i}">${esc(it.text)}</div>`).join("")}</div>`;
-      else if (s.template === "window") body = `<div class="win" id="${id}"><div class="bar">${title}</div><div class="rows"><p>Message<b></b></p><p>Audience<b></b></p><div class="btn" id="${id}b">${esc(items[0]?.text ?? "Run")}</div></div></div><div class="tag">Sample screen</div>`;
+      // A real screenshot replaces the drawing; the drawing shows only the words chosen for this scene.
+      else if ((s.template === "window" || s.template === "chat") && assets.length) body = `<div class="shot" id="${id}">${img(0)}</div>`;
+      else if (s.template === "window") body = `<div class="win" id="${id}"><div class="bar">${title}</div><div class="rows">${items.slice(0, -1).map(it => `<p>${esc(it.text)}<b></b></p>`).join("")}${items.length ? `<div class="btn" id="${id}b">${esc(items.at(-1)!.text)}</div>` : ""}</div></div><div class="tag">Sample screen</div>`;
       else if (s.template === "counter") body = `<div class="num" id="${id}">0</div><div class="sub">${title}</div><div class="dots"></div>`;
       else if (s.template === "checklist") body = `<div class="card" id="${id}">${img(0, "photo")}<div class="ticks">${items.map((it, i) => `<div class="tick" id="${id}i${i}">${esc(it.text)}<span>✓</span></div>`).join("")}</div></div><div class="tag">Sample message</div>`;
-      else if (s.template === "product") body = `<div class="card" id="${id}">${img(0, "photo")}<div class="bars"><b></b><b></b></div><div class="btn" id="${id}b">${title}</div></div><div class="tag">Sample message</div>`;
-      else if (s.template === "chat") body = `<div class="bub in" id="${id}"><small>Customer</small>I have a question</div><div class="bub out" id="${id}b"><small>${esc(plan.brand ?? "Business")}</small>Here is your answer</div><div class="tag">Sample chat</div>`;
+      else if (s.template === "product") body = `<div class="card" id="${id}">${img(0, "photo")}<div class="bars"><b></b><b></b></div>${title ? `<div class="btn" id="${id}b">${title}</div>` : ""}</div><div class="tag">Sample message</div>`;
+      else if (s.template === "chat") body = `<div class="bub in" id="${id}"><small>Customer</small>${esc(items[0]?.text ?? "")}</div>${items[1] ? `<div class="bub out" id="${id}b"><small>${esc(plan.brand ?? "Business")}</small>${esc(items[1].text)}</div>` : ""}<div class="tag">Sample chat</div>`;
       else if (s.template === "wordmark") body = `<div class="wm" id="${id}">${title}</div><div class="rule" id="${id}r"></div>`;
       else if (s.template === "previous") body = `<div class="prev" id="${id}">${still ? `<img src="${esc(still)}" alt="">` : ""}<div class="play">▶</div></div><div class="sub low">${title}</div>`;
       else if (s.template === "broll") body = assets.length > 1 ? `<div class="grid" id="${id}">${assets.slice(0, 6).map((_, i) => img(i)).join("")}</div>` : `<div class="shot" id="${id}">${img(0)}</div>`;

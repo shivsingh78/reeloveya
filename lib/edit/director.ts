@@ -1,83 +1,33 @@
-/** Decides what each moment of an approved rough cut should show. Rules over what was actually said, in English,
- *  Hinglish and Hindi: no visual model, no invented claims, prices or results. Every choice can be changed by feedback. */
+/** Turns an approved rough cut into scenes. Choices come from the storyboard (a model, see storyboard.ts); what is
+ *  here is the mechanics, and a deliberately plain fallback that works on any topic in any language. */
 import { cropFor, FPS } from "./timeline.ts";
 import type { Clip, Cue, EditMedia, EditProject, MediaAnalysis, PlanBody, SceneSpec, Word } from "./types.ts";
 
 const round = (n: number) => Math.round(n * 1000) / 1000;
 export const bare = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
 
-// Each idea once per language it is said in. Matching is on whole words.
-const W = {
-  one: /^(individual|individually|ek-?ek|एक-?एक)$/, no: /^(nahi|nahin|not|never|नहीं|मत)$/,
-  campaign: /^(campaign|automatically|automation|कैंपेन|मेंपेन|ऑटोमेटिक)$/,
-  image: /^(image|photo|picture|इमेज|फोटो)$/, price: /^(price|prices|कीमत|प्राइस|दाम)$/, discount: /^(discount|offer|डिस्काउंट|दिस्काउंट|ऑफर)$/, name: /^(naam|name|नाम)$/,
-  buy: /^(purchase|buy|order|checkout|kharid\p{L}*|खरीद\p{L}*|पर्चेस|ऑर्डर)$/u,
-  ask: /^(doubt|doubts|question|questions|reply|replies|sawaal|डाउट|डाउड|रिप्लाई|लिप्लाई|सवाल)$/,
-  previous: /^(previous|pichhli|pichli|पिछली|पिछले|प्रीविस|प्रिविस|प्रवियस)$/,
-  channel: /^(instagram|whatsapp|website|facebook|youtube|amazon|flipkart|meesho|shopify|इंस्टाग्राम|इंस्टेख्राम|वाट्सेप|व्हाट्सएप|वेबसाइट|वेबसाइत|वेप्साइत)$/,
-  system: /^(system|process|setup|सिस्टम|प्रोसेस)$/,
-  product: /^(product|brand|jewell?ery|collection|pendant|ring|प्रोडक्ट|ब्रांड|ब्रन्ड|ज्वेलरी|जूएल्री)$/,
-  people: /^(customer|customers|people|orders?|views|sales|followers|ग्राहक|कस्टमर\p{M}*)$/u,
-};
-const CHANNEL_NAMES: [RegExp, string][] = [[/insta|इंस्ट/i, "Instagram"], [/whats|वाट्स|व्हाट्स/i, "WhatsApp"], [/web|वेब|वेप/i, "Website"], [/face/i, "Facebook"], [/you ?tube/i, "YouTube"], [/amazon/i, "Amazon"], [/flip/i, "Flipkart"], [/meesho/i, "Meesho"], [/shopify/i, "Shopify"]];
-const channelName = (w: string) => CHANNEL_NAMES.find(([re]) => re.test(w))?.[1] ?? w;
-
-/** The one word of a caption line worth colouring: a figure or something being talked about. Lines of
- *  connecting words stay plain. */
+/** Without a model, only a figure is certain to be worth colouring. */
 export function keyword(text: string): string | undefined {
-  const words = text.split(/\s+/).map(w => ({ w, b: bare(w) }));
-  const best = words.find(x => /\d/.test(x.b)) ?? words.find(x => [W.no, W.one, W.campaign, W.image, W.price, W.discount, W.buy, W.ask, W.channel, W.system, W.product, W.previous, W.people].some(re => re.test(x.b)));
-  return best?.w.replace(/^[^\p{L}\p{N}₹]+|[^\p{L}\p{M}\p{N}%]+$/gu, "") || undefined;
+  return text.split(/\s+/).find(w => /\d/.test(w))?.replace(/^[^\p{L}\p{N}₹]+|[^\p{L}\p{M}\p{N}%]+$/gu, "") || undefined;
 }
 
-const wordsOf = (cues: Cue[]): Word[] => cues.flatMap(q => q.words?.length ? q.words : [{ start: q.start, end: q.end, word: q.text }]);
+export const wordsOf = (cues: Cue[]): Word[] => cues.flatMap(q => q.words?.length ? q.words : q.text.split(/\s+/).map(word => ({ word, start: q.start, end: q.end })));
 
-export interface Context { brief?: Pick<EditProject, "brand" | "instructions">; assets: EditMedia[] }
+export interface Context { brief?: Pick<EditProject, "context" | "instructions" | "brand">; assets: EditMedia[] }
 
-/** The visual for one beat, or plain talking head when nothing said calls for one. Templates in `skip` were
- *  shown a moment ago, so the next thing this beat is about is used instead. */
-export function sceneFor(cues: Cue[], ctx: Context, index: number, hook?: string, skip: ReadonlySet<string> = new Set()): SceneSpec {
-  const words = wordsOf(cues), flat = words.map(w => ({ ...w, b: bare(w.word) }));
-  const find = (re: RegExp) => flat.find(w => re.test(w.b));
-  const at = (w?: Word) => round(w?.start ?? cues[0]?.start ?? 0);
-  const pictures = ctx.assets.filter(a => !a.probe.duration);
-  const named = pictures.filter(a => a.name.replace(/\.\w+$/, "").toLowerCase().split(/[^\p{L}\p{N}]+/u).some(t => t.length > 2 && flat.some(w => w.b === t)));
-  const assets = (named.length ? named : pictures).slice(0, 9).map(a => a.id);
-  const spec = (template: SceneSpec["template"], layout: SceneSpec["layout"], reason: string, more: Partial<SceneSpec> = {}): SceneSpec | undefined =>
-    skip.has(template) ? undefined : { template, layout, reason, ...more };
-  const brand = ctx.brief?.brand;
-  const number = flat.find(w => /^\d[\d,]*$/.test(w.b) && Number(w.b.replaceAll(",", "")) >= 10);
-  const things = [["Name", W.name], ["Image", W.image], ["Price", W.price], ["Discount", W.discount]] as const;
-  const ticks = things.map(([text, re]) => ({ text, w: find(re) })).filter(x => x.w);
-  const channels = flat.filter(w => W.channel.test(w.b));
-  const thing = flat.find(w => W.people.test(w.b))?.b ?? "";
-
-  // In order of how much the picture adds to the words.
-  return (index === 0 && hook ? spec("hook", "full", "Opens on the payoff said later in the video", { title: hook }) : undefined)
-    ?? (ticks.length >= 2 ? spec("checklist", "split", "Several things are listed, so each is ticked as it is said", { items: ticks.map(x => ({ text: x.text, at: at(x.w) })), assets: assets.slice(0, 1) }) : undefined)
-    ?? (number ? spec("counter", "split", "A figure is said, so it counts up on screen", { value: Number(number.b.replaceAll(",", "")), title: plural(thing), items: [{ text: "", at: at(number) }] }) : undefined)
-    ?? (find(W.no) && find(W.one) ? spec("strike", "full", "Says it is not done one by one", { title: "One by one", items: [{ text: "", at: at(find(W.no)) }] }) : undefined)
-    ?? (channels.length ? spec("channels", "full", "Names where it will be sold or sent", { items: channels.slice(0, 4).map(w => ({ text: channelName(w.b), at: at(w) })) }) : undefined)
-    ?? (find(W.ask) ? spec("chat", "split", "Talks about questions and replies", { items: [{ text: "", at: at(find(W.ask)) }] }) : undefined)
-    ?? (find(W.previous) ? spec("previous", "split", "Refers to an earlier video", { title: "Previous video" }) : undefined)
-    ?? (find(W.buy) ? spec("product", "split", "Talks about buying, so the offer card is shown", { title: "Buy now", items: [{ text: "", at: at(find(W.buy)) }], assets: assets.slice(0, 1) }) : undefined)
-    ?? (brand && brand.toLowerCase().split(/\s+/).every(t => flat.some(w => w.b === bare(t))) ? spec("wordmark", "split", "The brand is named", { title: brand }) : undefined)
-    ?? (find(W.campaign) ? spec("window", "split", "Describes running it from a screen", { title: "New campaign", items: [{ text: "Run campaign", at: at(find(W.campaign)) }] }) : undefined)
-    ?? (find(W.system) ? spec("flow", "full", "Describes a system, shown as steps", { items: ["Message", "Buy", "Reply"].map((text, i) => ({ text, at: round((cues[0]?.start ?? 0) + 0.15 + i * 0.4) })) }) : undefined)
-    ?? (assets.length && find(W.product) ? spec("broll", "split", "A product is mentioned and there is an approved picture of it", { assets }) : undefined)
-    ?? { template: "talk", layout: "full", reason: "Nothing said calls for a new graphic, so the speaker carries it" };
+/** Uploaded pictures whose file name is said in these words. */
+export function namedPictures(cues: Cue[], assets: EditMedia[]): string[] {
+  const said = new Set(wordsOf(cues).map(w => bare(w.word)));
+  return assets.filter(a => !a.probe.duration && a.name.replace(/\.\w+$/, "").toLowerCase().split(/[^\p{L}\p{N}]+/u).some(t => t.length > 2 && said.has(t))).map(a => a.id).slice(0, 9);
 }
 
-const plural = (w: string) => (/^(customer|order|view|sale|follower)$/.test(w) ? `${w}s` : w);
-
-/** A headline made only of words and figures that are said. */
-export function hookTitle(clips: Clip[]): string | undefined {
-  const flat = wordsOf(clips.flatMap(c => c.captions)).map(w => bare(w.word));
-  const number = flat.find(w => /^\d+$/.test(w) && Number(w) >= 10);
-  if (!number) return undefined;
-  const thing = flat.find(w => W.people.test(w)) ?? "";
-  const lead = flat.find(w => /^(message|email|video|product|मैसेज|मेसेज)$/.test(w));
-  return `${lead ? `1 ${lead} → ` : ""}${number} ${plural(thing)}`.trim().slice(0, 60);
+/** The fallback: no vocabulary, so nothing is assumed about the subject. */
+export function sceneFor(cues: Cue[], ctx: Context): SceneSpec {
+  const number = wordsOf(cues).find(w => /^\d[\d,]*$/.test(bare(w.word)) && Number(bare(w.word).replaceAll(",", "")) >= 10);
+  if (number) return { template: "counter", layout: "split", reason: "A figure is said, so it counts up on screen", value: Number(bare(number.word).replaceAll(",", "")), items: [{ text: "", at: number.start }] };
+  const assets = namedPictures(cues, ctx.assets);
+  if (assets.length) return { template: "broll", layout: "split", reason: "An uploaded picture's name is said", assets };
+  return { template: "talk", layout: "full", reason: "The speaker carries this beat" };
 }
 
 export function ctaFor(brief?: Context["brief"]): { title: string; subtitle?: string } {
@@ -86,7 +36,7 @@ export function ctaFor(brief?: Context["brief"]): { title: string; subtitle?: st
 }
 
 /** Cuts a clip at caption-line boundaries into beats of about 2 to 5 seconds, on the frame grid so audio stays continuous. */
-function beats(c: Clip): Clip[] {
+export function beats(c: Clip): Clip[] {
   if (!c.captions.length || (c.speed ?? 1) !== 1) return [c];
   const marks = [c.start];
   for (let i = 0; i + 1 < c.captions.length; i++) {
@@ -137,37 +87,30 @@ export function trackFor(media: EditMedia, a: MediaAnalysis, c: Clip, aspect: Pl
 
 export type Source = { media: EditMedia; analysis: MediaAnalysis };
 
-/** The full edit of an approved rough cut. The cuts and the words stay exactly as approved. */
-export function direct(rough: PlanBody, sources: Source[], ctx: Context): PlanBody {
+export const piecesOf = (rough: PlanBody): Clip[] => rough.clips.flatMap(beats).slice(0, 80);
+
+/** The full edit of an approved rough cut. The cuts and the words stay exactly as approved. `choose` supplies the
+ *  scene for each beat; where it has none, the plain fallback is used. */
+export function direct(rough: PlanBody, sources: Source[], ctx: Context, choose: (i: number, beat: Clip) => { scene: SceneSpec; key?: string } | undefined = () => undefined): PlanBody {
   const by = new Map(sources.map(s => [s.media.id, s]));
-  const pieces = rough.clips.flatMap(beats).slice(0, 80);
-  const hook = hookTitle(pieces);
-  let move = 0, pictured = 0;
-  const recent: string[] = [], shown: string[] = [];
-  const clips = pieces.map((c, i): Clip => {
-    // Channel labels build up across neighbouring beats; any other graphic waits two beats before it returns.
-    let scene = sceneFor(c.captions, ctx, i, hook, new Set(recent.filter(t => t !== "talk" && t !== "channels")));
-    recent.push(scene.template);
-    if (recent.length > 2) recent.shift();
-    if (scene.template === "channels") {
-      for (const it of scene.items!) if (!shown.includes(it.text)) shown.push(it.text);
-      scene = { ...scene, items: shown.slice(-4).map(text => ({ text, at: scene.items!.find(x => x.text === text)?.at ?? c.start })) };
-    }
-    // One picture first, the whole set the next time.
-    if (scene.template === "broll" && !pictured++) scene = { ...scene, assets: scene.assets!.slice(0, 1) };
+  let move = 0;
+  const clips = piecesOf(rough).map((c, i): Clip => {
+    const chosen = choose(i, c);
+    const scene = chosen?.scene ?? sceneFor(c.captions, ctx);
     const { media, analysis } = by.get(c.mediaId)!;
     const zoom: Clip["zoom"] = scene.layout !== "full" ? "none" : (["slow", "punch", "none"] as const)[move++ % 3];
+    const highlight = chosen?.key ? bare(chosen.key) : "";
     return {
       ...c, id: `c${i + 1}`, scene, zoom, callout: undefined, broll: undefined,
       framing: analysis.subject ? "crop" : c.framing, cropX: analysis.subject ? cropFor(media, analysis, rough.aspect, c.start, c.end) : c.cropX,
       track: trackFor(media, analysis, c, rough.aspect),
-      captions: phrases(c.captions).map(q => ({ ...q, key: keyword(q.text) })),
+      captions: phrases(c.captions).map(q => ({ ...q, key: (highlight && q.text.split(/\s+/).find(w => bare(w) === highlight)) ? highlight : keyword(q.text) })),
     };
   });
   clips.at(-1)!.tail = 2.4;
   const limitations = rough.limitations.filter(l => !/No visual model/.test(l));
-  limitations.push("Scenes are chosen by rules from the words spoken; no visual model looks at the picture.");
-  if (!ctx.assets.length) limitations.push("No pictures uploaded: product cards are shown without a photo.");
-  if (clips.some(c => c.scene!.template === "chat" || c.scene!.template === "window" || c.scene!.template === "product")) limitations.push("Screens and chats are illustrations, labelled as samples. Upload real screenshots to replace them.");
+  limitations.push("No visual model looks at the picture: scenes are chosen from the words alone.");
+  if (clips.some(c => c.scene!.need?.status === "missing")) limitations.push("Some scenes want pictures that have not been uploaded; see the storyboard.");
+  if (clips.some(c => ["chat", "window"].includes(c.scene!.template) && !c.scene!.assets?.length)) limitations.push("Screens and chats are illustrations, labelled as samples. Upload real screenshots to replace them.");
   return { ...rough, stage: "edit", clips, cta: ctaFor(ctx.brief), captions: { ...rough.captions, enabled: clips.some(c => c.captions.length), animation: "rise" }, limitations: limitations.slice(0, 30) };
 }

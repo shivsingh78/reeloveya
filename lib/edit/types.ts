@@ -4,6 +4,7 @@ export interface Approval { version: number; planHash: string; by: string; at: s
 export interface EditProject {
   id: string; ownerId: string; name: string; aspect: Aspect; createdAt: string; updatedAt: string;
   context?: string; instructions?: string; targetSec?: number; brand?: string;
+  language?: "hi" | "en"; // spoken language; unset lets the speech model decide
   approval?: Approval; // cleared by every new plan version
   roughApproval?: Approval;
   run?: number; // workflow thread number
@@ -17,7 +18,7 @@ export interface EditMedia {
 }
 export interface Word { start: number; end: number; word: string }
 export interface Transcript {
-  status: "done" | "unavailable" | "failed" | "no-audio" | "unreliable"; detail: string; model?: string; version?: number;
+  status: "done" | "unavailable" | "failed" | "no-audio" | "unreliable"; detail: string; model?: string; version?: number; language?: string;
   segments: { start: number; end: number; text: string; words: Word[] }[];
 }
 export interface MediaAnalysis {
@@ -54,6 +55,8 @@ export interface SceneSpec {
   title?: string; value?: number;
   items?: { text: string; at: number }[]; // source time, so an item lands on its word
   assets?: string[]; // uploaded pictures of this project
+  /** What the scene has, lacks or could use, and what is shown if nothing is uploaded. */
+  need?: { status: "available" | "missing" | "generatable" | "optional"; what: string; fallback: string };
   reason: string;
 }
 /** Times are in the clip's own source file. */
@@ -85,7 +88,7 @@ export interface PlanBody {
 }
 export interface EditPlan extends PlanBody {
   id: string; version: number; createdAt: string;
-  planner: { source: "ollama" | "fallback" | "feedback"; model?: string; ms: number; note: string };
+  planner: { source: "ollama" | "openai" | "fallback" | "feedback"; model?: string; ms: number; note: string };
   parentVersion?: number; changes?: string[]; feedback?: string;
   key?: string; // makes creation idempotent
 }

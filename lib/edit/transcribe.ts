@@ -30,22 +30,22 @@ export function reliability(t: Transcript, silences: [number, number][], duratio
   };
 }
 
-export async function transcribe(file: string, work: string): Promise<Transcript> {
+export async function transcribe(file: string, work: string, language = ""): Promise<Transcript> {
   const problem = transcriptionProblem();
   if (problem) return { status: "unavailable", detail: problem, segments: [] };
   const c = config().edit, wav = path.join(work, "speech.wav");
   try {
     await run(ffmpegPath(), ["-v", "error", "-y", ...INPUT_GUARD, "-i", path.resolve(file), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav], { timeout: 600_000 });
-    const { stdout, stderr } = await run(c.transcribePython, [path.join(process.cwd(), "scripts/transcribe.py"), wav, c.transcribeModel, String(c.threads)], {
+    const { stdout, stderr } = await run(c.transcribePython, [path.join(process.cwd(), "scripts/transcribe.py"), wav, c.transcribeModel, String(c.threads), language], {
       timeout: c.transcribeTimeoutSec * 1000, maxBuffer: 20 * 1024 * 1024,
       env: { PATH: process.env.PATH, HOME: process.env.HOME, HF_HOME: process.env.HF_HOME, HF_HUB_OFFLINE: "1", HF_HUB_DISABLE_TELEMETRY: "1", PYTHONDONTWRITEBYTECODE: "1" } as unknown as NodeJS.ProcessEnv,
     });
     const segments = (JSON.parse(stdout) as Transcript["segments"]).filter(s => s.text && s.end > s.start);
     const unheard = Number(/unheard=(\d+)/.exec(String(stderr ?? ""))?.[1] ?? 0);
     const missed = unheard ? `; ${unheard} stretch(es) of up to 10 s could not be transcribed and have no captions` : "";
-    return { status: "done", model: c.transcribeModel, version: TRANSCRIBER, detail: (segments.length ? `${segments.length} speech segments` : "No speech found") + missed, segments };
+    return { status: "done", model: c.transcribeModel, version: TRANSCRIBER, language, detail: (segments.length ? `${segments.length} speech segments` : "No speech found") + missed, segments };
   } catch (e: any) {
     const last = String(e?.stderr || e?.message || e).trim().split("\n").pop()!.slice(0, 200);
-    return { status: "failed", version: TRANSCRIBER, detail: `Transcription failed: ${last}`, segments: [] };
+    return { status: "failed", version: TRANSCRIBER, language, detail: `Transcription failed: ${last}`, segments: [] };
   } finally { rmSync(wav, { force: true }); }
 }

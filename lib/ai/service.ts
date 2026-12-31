@@ -38,7 +38,8 @@ function engine(task: Task, strong: boolean | undefined, injected?: LlmProvider)
   if (id === "ollama") {
     // Edit planning is followed by a render, so the model is released at once.
     const edit = task === "editplan" || task === "editpatch";
-    return { id, paid: false, models: [c.ollama.model], maxOutput: edit ? 600 : 1500, price: (): [number, number] => [0, 0], provider: injected ?? ollamaProvider(edit ? { ...c.ollama, keepAlive: 0 } : c.ollama) };
+    // A storyboard is several calls in a row, so the model stays loaded between them.
+    return { id, paid: false, models: [c.ollama.model], maxOutput: edit ? 600 : task === "storyboard" ? 1200 : 1500, price: (): [number, number] => [0, 0], provider: injected ?? ollamaProvider(edit ? { ...c.ollama, keepAlive: 0 } : c.ollama) };
   }
   const o = c.openai;
   const primary = strong ? o.strongModel : task === "analyze" ? o.analysisModel : o.scriptModel;

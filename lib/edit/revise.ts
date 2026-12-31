@@ -296,7 +296,7 @@ export function applyOps(input: PlanBody, ops: Op[], sources: Source[], about = 
         if (o.op === "visual" && !o.on || o.op === "layout" && o.value === "full") {
           c.scene = { template: "talk", layout: "full", reason: "Asked to keep the speaker full screen" };
         } else {
-          let next = now.template === "talk" ? sceneFor(c.captions, { brief, assets: broll }, 1) : now;
+          let next = now.template === "talk" ? sceneFor(c.captions, { brief, assets: broll }) : now;
           if (next.template === "talk") {
             // The highlighted word of each line, or else its longest: always something that was said.
             const words = c.captions.flatMap(q => {

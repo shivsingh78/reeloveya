@@ -29,6 +29,7 @@ function brief(input: Record<string, unknown>) {
   const target = Number(input.targetSec);
   return {
     context: text(input.context, 600), instructions: text(input.instructions, 600), brand: text(input.brand, 40),
+    ...("language" in input ? { language: input.language === "hi" || input.language === "en" ? input.language as "hi" | "en" : undefined } : {}),
     targetSec: Number.isFinite(target) && target >= 5 && target <= 600 ? Math.round(target) : undefined,
   };
 }
@@ -45,7 +46,7 @@ export async function createProject(who: Principal, input: { name?: unknown; asp
   const name = String(input.name ?? "").trim().slice(0, 80);
   if (!name) throw new AppError("Give the project a name");
   const aspect = (input.aspect ?? "9:16") as Aspect;
-  if (!["9:16", "1:1", "16:9"].includes(aspect)) throw new AppError("Unknown aspect ratio");
+  if (aspect !== "9:16") throw new AppError("Only vertical 9:16 reels are supported for now");
   return repo.update(db => {
     if (db.editProjects.filter(p => p.ownerId === who.id).length >= 100) throw new AppError("Project limit reached", 429);
     const p: EditProject = { id: newId(), ownerId: who.id, name, aspect, createdAt: now(), updatedAt: now(), ...brief(input) };
