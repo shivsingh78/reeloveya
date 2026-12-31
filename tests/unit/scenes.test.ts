@@ -22,7 +22,7 @@ const sources = [{ media, analysis }];
 const rough: any = { projectId: "p", aspect: "9:16", sources: ["m"], stage: "rough", captions: { enabled: false, position: "bottom", size: "medium" }, audio: { keepOriginal: true, normalize: true }, color: "natural", removed: [], limitations: [], provenance: { references: [], analyses: ["a"] },
   clips: [{ id: "c1", mediaId: "m", start: 0, end: 24, framing: "crop", cropX: 0.5, zoom: "none", transition: { type: "cut", duration: 0 }, captions }] };
 const pot: any = { id: "b1", projectId: "p", role: "broll", name: "soil.jpg", probe: { duration: 0 } };
-const choice = (over: Partial<BeatChoice>): BeatChoice => ({ n: 1, template: "talk", title: "", items: [], highlight: "", picture: "", file: "", ...over });
+const choice = (over: Partial<BeatChoice>): BeatChoice => ({ n: 1, template: "talk", title: "", items: [], highlight: "", picture: "", file: "", fullScreen: false, ...over });
 const beat = (line: number): any => ({ ...rough.clips[0], start: line * 4, end: line * 4 + 4, captions: [captions[line]] });
 const said = lines.join(" ");
 

@@ -8,10 +8,11 @@ import { enqueueJob, isLive, registerHandler } from "../jobs/queue.ts";
 import { AppError, newId, now, repo } from "../store.ts";
 import { detectFades, detectQuality, detectScenes, detectSilences, extractFrame, silenceThreshold } from "./media.ts";
 import { findSubject } from "./subject.ts";
-import { interpret } from "./feedback.ts";
+import { runAgent } from "./agent.ts";
 import { makePlan, planBody, validatePlan } from "./plan.ts";
-import { applyOps, type Op } from "./revise.ts";
-import { storyboard } from "./direct-ai.ts";
+import { planDuration } from "./timeline.ts";
+import { applyOps, parseFeedback, type Op } from "./revise.ts";
+import { directorProblem, storyboard } from "./direct-ai.ts";
 import { addPlan, latestVersion, planAt, requireApproval } from "./versions.ts";
 import { fromAnalysis } from "./references.ts";
 import { mediaPath, projectDir, renderPlan } from "./render.ts";
@@ -214,16 +215,35 @@ async function runRevision(job: EditJob, note: (t: string) => Promise<unknown>) 
   const base = planAt(db, job.projectId, job.baseVersion!);
   await note("Reading the feedback");
   // Corrected transcript lines arrive as data from the transcript editor, not as a sentence to interpret.
-  const { ops, unread, model } = job.feedback!.startsWith("lines:") ? { ops: [{ op: "lines", lines: JSON.parse(job.feedback!.slice(6)) } as Op], unread: [] as string[], model: undefined } : await interpret(job.feedback!, planBody(base));
-  if (!ops.length) throw new AppError(`Nothing was changed: "${unread.join("; ").slice(0, 200)}" was not understood. Try wording such as "remove clip 2", "captions bigger", "no zoom" or "make it 30 seconds".`, 422);
+  const corrected = job.feedback!.startsWith("lines:");
+  const { ops, unread } = corrected ? { ops: [{ op: "lines", lines: JSON.parse(job.feedback!.slice(6)) } as Op], unread: [] as string[] } : parseFeedback(job.feedback!, planDuration(base.clips));
+  // Common requests are read by rules, at once. The agent is for everything else.
+  const useAgent = unread.length > 0 && !directorProblem();
+  if (!ops.length && !useAgent) throw new AppError(`Nothing was changed: "${unread.join("; ").slice(0, 200)}" was not understood. Try wording such as "remove clip 2", "captions bigger", "no zoom" or "make it 30 seconds".`, 422);
   const revert = ops.find(o => o.op === "revert");
   const from = revert ? planAt(db, job.projectId, revert.version) : base;
-  const applied = applyOps(planBody(from), ops.filter(o => o.op !== "revert"), sourcesOf(db, job.projectId), `${project.context ?? ""} ${project.instructions ?? ""}`, db.editMedia.filter(m => m.projectId === job.projectId && m.role === "broll"), project);
-  const changes = [...(revert ? [`Restored version ${revert.version}`] : []), ...applied.changes, ...unread.map(u => `Not understood, so not changed: "${u.slice(0, 80)}"`)];
-  const body = validatePlan(applied.body, job.projectId, db.editMedia);
+  const sources = sourcesOf(db, job.projectId), broll = db.editMedia.filter(m => m.projectId === job.projectId && m.role === "broll");
+  const applied = applyOps(planBody(from), ops.filter(o => o.op !== "revert"), sources, `${project.context ?? ""} ${project.instructions ?? ""}`, broll, project);
+  const changes = [...(revert ? [`Restored version ${revert.version}`] : []), ...applied.changes];
+  let body = validatePlan(applied.body, job.projectId, db.editMedia), model: string | undefined, note_ = "Read by rules";
+  if (useAgent) {
+    const said = sources.flatMap(s => s.analysis.transcript.segments.map(t => t.text)).concat(body.clips.flatMap(c => c.captions.map(q => q.text))).join(" ");
+    const workspace = { body, sources, ctx: { brief: project, assets: broll }, media: db.editMedia, projectId: job.projectId, said, changes: [] as string[] };
+    try {
+      const done = await runAgent(unread.join(". "), workspace, note);
+      body = workspace.body;
+      changes.push(...workspace.changes);
+      model = done.model;
+      note_ = `Editing agent: ${done.summary || done.trace.at(-1) || ""}`.slice(0, 300);
+    } catch (e: any) {
+      // What the rules already did is kept; the rest is reported, not silently dropped.
+      if (!changes.length) throw e;
+      changes.push(`Not done: ${String(e?.message).slice(0, 120)}`);
+    } finally { await unloadOllama(); }
+  } else changes.push(...unread.map(u => `Not understood, so not changed: "${u.slice(0, 80)}"`));
   return repo.update(d => {
     if (latestVersion(d, job.projectId) !== base.version && !revert) throw new AppError("A newer version was made meanwhile. Give the feedback again.", 409);
-    return addPlan(d, job.projectId, body, { planner: { source: "feedback", model, ms: Date.now() - started, note: model ? "Read with the local model" : "Read by rules" }, parentVersion: from.version, changes, feedback: job.feedback!.startsWith("lines:") ? "Transcript corrected" : job.feedback, key: `revise:${job.id}` }).version;
+    return addPlan(d, job.projectId, body, { planner: { source: "feedback", model, ms: Date.now() - started, note: note_ }, parentVersion: from.version, changes, feedback: job.feedback!.startsWith("lines:") ? "Transcript corrected" : job.feedback, key: `revise:${job.id}` }).version;
   });
 }
 

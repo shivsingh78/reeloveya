@@ -48,7 +48,7 @@ export interface EditReference {
 
 export interface Cue { start: number; end: number; text: string; words?: Word[]; key?: string }
 /** What a scene shows besides the speaker. A closed set: plans and models cannot supply markup or filters. */
-export const TEMPLATES = ["talk", "hook", "strike", "window", "counter", "checklist", "product", "chat", "flow", "wordmark", "previous", "channels", "broll"] as const;
+export const TEMPLATES = ["talk", "hook", "strike", "window", "counter", "checklist", "product", "chat", "flow", "wordmark", "previous", "channels", "broll", "callout", "lowerthird", "compare", "steps"] as const;
 export const LAYOUTS = ["full", "split", "card"] as const; // speaker full frame, speaker under a panel, graphic only
 export interface SceneSpec {
   template: (typeof TEMPLATES)[number]; layout: (typeof LAYOUTS)[number];

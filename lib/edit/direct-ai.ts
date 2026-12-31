@@ -32,7 +32,7 @@ export async function storyboard(rough: PlanBody, sources: Source[], ctx: Contex
     if (!choices.size) return undefined;
     const chosen = accept(choices.get(i), beat, i, said, ctx, used);
     if (chosen.scene.reason !== "Chosen by the model from what is said") refused++;
-    used.push(chosen.scene.template);
+    used.push(chosen.scene.layout === "card" ? `${chosen.scene.template}:card` : chosen.scene.template);
     return chosen;
   });
   const source = choices.size ? (model && aiChoice() === "openai" ? "openai" as const : "ollama" as const) : "fallback" as const;

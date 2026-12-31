@@ -5,7 +5,7 @@ import { AppError } from "../store.ts";
 import { calloutsFor } from "./context.ts";
 import { cropFor, cuesFor, planDuration } from "./timeline.ts";
 import { fitTarget, sentences, type Segment, type Source } from "./select.ts";
-import type { Clip, ColorPreset, EditMedia, PlanBody, RemovalReason } from "./types.ts";
+import type { Clip, ColorPreset, EditMedia, PlanBody, RemovalReason, SceneSpec } from "./types.ts";
 
 export type Op =
   | { op: "removeClips"; clips: string[] }
@@ -28,7 +28,8 @@ export type Op =
   | { op: "revert"; version: number }
   | { op: "lines"; lines: { mediaId: string; start: number; end: number; text: string }[] }
   | { op: "visual"; on: boolean; clips: string[] }
-  | { op: "layout"; value: "full" | "split"; clips: string[] }
+  | { op: "scene"; clip: string; spec: SceneSpec }
+  | { op: "layout"; value: "full" | "split" | "card"; clips: string[] }
   | { op: "hook"; text: string }
   | { op: "cta"; text: string }
   | { op: "transitionAt"; type: "cut" | "fade"; time: number };
@@ -57,6 +58,7 @@ export function parseFeedback(text: string, duration: number): { ops: Op[]; unre
     else if (has(/\b(call to action|cta|end card)\b/) && quote(s)) ops.push({ op: "cta", text: quote(s)!.slice(0, 40) });
     else if (clips && has(/\b(visual|graphic|explanation|diagram|animation)s?\b/)) ops.push({ op: "visual", on: !negative, clips });
     else if (clips && has(/\bsplit\b/)) ops.push({ op: "layout", value: negative ? "full" : "split", clips });
+    else if (clips && has(/\bfull[- ]?screen (graphic|card|picture|image)\b|\b(graphic|card|picture|image) only\b/)) ops.push({ op: "layout", value: "card", clips });
     else if (clips && has(/\b(speaker|presenter|me)\b.*\bfull\b|\bfull[- ]?screen\b/)) ops.push({ op: "layout", value: "full", clips });
     else if (has(/\btransitions?\b/) && (m = /\bat (?:the )?(\d+:\d{2}|\d+(?:\.\d+)?)/.exec(s))) ops.push({ op: "transitionAt", type: negative ? "cut" : "fade", time: seconds(m[1]) });
     else if ((m = new RegExp(`\\b(?:from|between) ${T}\\s*s?(?:ec(?:ond)?s?)? (?:to|and|-) ${T}`).exec(s)) && has(/\b(cut|remove|delete|drop|trim)\b/)) ops.push({ op: "cutRange", from: seconds(m[1]), to: seconds(m[2]) });
@@ -308,9 +310,15 @@ export function applyOps(input: PlanBody, ops: Op[], sources: Source[], about = 
           }
           c.scene = { ...next, layout: o.op === "layout" ? "split" : next.layout };
         }
-        if (c.scene.layout === "split") c.zoom = "none";
+        if (c.scene.layout !== "full") c.zoom = "none";
       }
       changes.push(o.op === "visual" ? `Visual ${o.on ? "added" : "removed"}${which(o.clips)}` : `Layout ${o.value}${which(o.clips)}`);
+    } else if (o.op === "scene") {
+      composed();
+      const [c] = pick([o.clip]);
+      c.scene = o.spec;
+      if (o.spec.layout !== "full") c.zoom = "none";
+      changes.push(`Scene ${c.id.slice(1)}: ${o.spec.template}, ${o.spec.layout}`);
     } else if (o.op === "hook") {
       composed();
       body.clips[0].scene = { template: "hook", layout: "full", title: o.text, reason: "Headline asked for" };

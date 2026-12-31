@@ -15,6 +15,7 @@ export const beatChoice = z.object({
   highlight: z.string().max(40),
   picture: z.string().max(100),
   file: z.string().max(120),
+  fullScreen: z.boolean(),
 });
 export const storyboardSchema = z.object({ beats: z.array(beatChoice).max(BATCH) });
 export type BeatChoice = z.infer<typeof beatChoice>;
@@ -48,7 +49,7 @@ export function accept(choice: BeatChoice | undefined, beat: Clip, index: number
   if (!choice) return plain("The model gave no scene for this beat");
   let { template } = choice;
   if (template === "hook" && index !== 0) template = "talk";
-  if (template !== "talk" && template === previous.at(-1) && template !== "channels") return plain("Same graphic as the beat before");
+  if (template !== "talk" && template === previous.at(-1)?.split(":")[0] && template !== "channels") return plain("Same graphic as the beat before");
   const title = grounded(choice.title, said), items = choice.items.map(t => grounded(t, said));
   if (title === null || items.includes(null)) return plain("Refused: it showed a figure or claim that was not said");
   const texts = (items as string[]).map(t => t.slice(0, 30)).filter(Boolean);
@@ -62,7 +63,9 @@ export function accept(choice: BeatChoice | undefined, beat: Clip, index: number
   const named = ctx.assets.filter(a => !a.probe.duration && (a.name === choice.file));
   const assets = named.length ? named.map(a => a.id) : PICTURED.includes(template) ? namedPictures(beat.captions, ctx.assets) : [];
   const scene: SceneSpec = {
-    template, layout: ["talk", "hook", "strike", "flow", "channels"].includes(template) ? "full" : "split",
+    template, layout: ["talk", "hook", "strike", "flow", "channels", "callout", "lowerthird"].includes(template) ? "full"
+      // A full-screen graphic hides the speaker, so never to open the video and never twice running.
+      : choice.fullScreen && index > 0 && !previous.at(-1)?.endsWith(":card") ? "card" : "split",
     ...(title ? { title: title.slice(0, 60) } : {}), ...(timed.length ? { items: timed } : {}), ...(assets.length && template !== "talk" ? { assets: assets.slice(0, 9) } : {}),
     reason: "Chosen by the model from what is said",
   };
@@ -71,7 +74,8 @@ export function accept(choice: BeatChoice | undefined, beat: Clip, index: number
     if (!number) return plain("A counter needs a figure that is said");
     scene.value = Number(number);
   }
-  if (["hook", "strike", "wordmark"].includes(template) && !scene.title) return plain("That scene needs a headline");
+  if (["hook", "strike", "wordmark", "callout", "lowerthird"].includes(template) && !scene.title) return plain("That scene needs a headline");
+  if (["compare", "steps"].includes(template) && (scene.items?.length ?? 0) < 2) return plain("That scene needs at least two things to show");
   if (["flow", "channels", "checklist", "chat"].includes(template) && !scene.items) return plain("That scene needs words to show");
   if (template === "broll" && !scene.assets) return plain("No uploaded picture fits this beat");
   return { scene: withNeed(scene, choice, ctx), key: choice.highlight.trim() || undefined };
@@ -84,7 +88,7 @@ export function withNeed(scene: SceneSpec, choice: Pick<BeatChoice, "picture"> |
   if (scene.assets?.length) return need("available", ctx.assets.filter(a => scene.assets!.includes(a.id)).map((a: EditMedia) => a.name).join(", "), "Remove the picture to keep the drawn version");
   if (["product", "checklist"].includes(scene.template)) return need("missing", wanted || "A photo of what is being sold or described", "The card is shown without a photo");
   if (["window", "chat"].includes(scene.template)) return need("generatable", wanted || "A screenshot of the real screen or chat", "A drawn illustration labelled as a sample");
-  if (["flow", "channels", "counter", "strike", "hook", "wordmark", "previous"].includes(scene.template)) return need("generatable", "Drawn by the template from the spoken words", "No upload needed");
+  if (["flow", "channels", "counter", "strike", "hook", "wordmark", "previous", "callout", "lowerthird", "compare", "steps"].includes(scene.template)) return need("generatable", "Drawn by the template from the spoken words", "No upload needed");
   if (wanted) return need("optional", wanted, "The speaker stays full screen");
   const { need: _old, ...rest } = scene;
   return rest;

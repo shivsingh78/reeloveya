@@ -32,7 +32,7 @@ export function sceneHtml(segments: Segment[], size: { width: number; height: nu
     const s = c.scene;
     if (s && s.template !== "talk") {
       const id = `g${n}`, items = s.items ?? [], first = items[0] ? at(items[0].at) : t0 + 0.3;
-      const panel = s.layout === "split" ? "panel cream" : s.layout === "card" ? "cover red" : "over";
+      const panel = s.layout === "split" ? "panel cream" : s.layout === "card" ? "cover red" : s.template === "lowerthird" ? "low" : "over";
       const img = (i: number, cls = "") => assets[i] ? `<img class="${cls}" src="${esc(assets[i])}" alt="">` : "";
       const title = s.title ? esc(s.title) : "";
       let body = "";
@@ -49,9 +49,16 @@ export function sceneHtml(segments: Segment[], size: { width: number; height: nu
       else if (s.template === "wordmark") body = `<div class="wm" id="${id}">${title}</div><div class="rule" id="${id}r"></div>`;
       else if (s.template === "previous") body = `<div class="prev" id="${id}">${still ? `<img src="${esc(still)}" alt="">` : ""}<div class="play">▶</div></div><div class="sub low">${title}</div>`;
       else if (s.template === "broll") body = assets.length > 1 ? `<div class="grid" id="${id}">${assets.slice(0, 6).map((_, i) => img(i)).join("")}</div>` : `<div class="shot" id="${id}">${img(0)}</div>`;
+      else if (s.template === "callout") body = `<div class="word" id="${id}">${title}</div>`;
+      else if (s.template === "lowerthird") body = `<div class="lt" id="${id}"><b>${title}</b>${items[0] ? `<span>${esc(items[0].text)}</span>` : ""}</div>`;
+      else if (s.template === "compare") body = `${title ? `<div class="head">${title}</div>` : ""}<div class="two">${items.slice(0, 2).map((it, i) => `<div class="col${i ? " new" : ""}" id="${id}i${i}">${esc(it.text)}</div>`).join("")}</div>`;
+      else if (s.template === "steps") body = `${title ? `<div class="head">${title}</div>` : ""}<div class="steps">${items.map((it, i) => `<div class="step" id="${id}i${i}"><i>${i + 1}</i>${esc(it.text)}</div>`).join("")}</div>`;
+      // A full-screen graphic sits in the middle of the frame; a picture fills it.
+      if (s.layout === "card" && !body.includes('class="shot"')) body = `<div class="mid">${body}</div>`;
       block(t0, t0 + speech, panel, body);
       // Entrances, then whatever lands on a particular word.
-      if (s.template === "hook") pop(`#${id}`, t0, "y:-40,opacity:0");
+      if (s.template === "compare" || s.template === "steps") items.forEach((it, i) => pop(`#${id}i${i}`, at(it.at), "y:40,opacity:0"));
+      else if (s.template === "hook") pop(`#${id}`, t0, "y:-40,opacity:0");
       else if (s.template === "flow" || s.template === "channels") items.forEach((it, i) => pop(`#${id}i${i}`, at(it.at), "y:-40,opacity:0"));
       else pop(`#${id}`, t0);
       if (s.template === "strike") js.push(`tl.fromTo("#${id}x",{scaleX:0},{scaleX:1,duration:0.3,immediateRender:true},${first.toFixed(3)});`);
@@ -85,7 +92,7 @@ export function sceneHtml(segments: Segment[], size: { width: number; height: nu
 #root{position:relative;width:${size.width}px;height:${size.height}px;overflow:hidden}
 #stage{position:absolute;left:0;top:0;width:1080px;height:1920px;transform:scale(${k});transform-origin:0 0;font-family:'RV',sans-serif;font-weight:700;color:${THEME.ink}}
 .seg{position:absolute;visibility:hidden}.panel{left:0;top:0;width:1080px;height:${ph}px;overflow:hidden}.cover{left:0;top:0;width:1080px;height:1920px;overflow:hidden}
-.cream{background:${THEME.cream}}.red{background:${THEME.panel};color:#fff}.over{left:0;top:210px;width:1080px;text-align:center}
+.low{left:0;top:0;width:1080px}.cream{background:${THEME.cream}}.red{background:${THEME.panel};color:#fff}.over{left:0;top:210px;width:1080px;text-align:center}
 em{font-style:normal;color:${THEME.accent}}
 .pill{display:inline-block;position:relative;background:#fff;border-radius:26px;padding:20px 34px;font-size:46px;box-shadow:0 10px 30px #0004}.pill.big{font-size:60px;font-weight:800;max-width:980px}
 .row{display:flex;justify-content:center;gap:22px;flex-wrap:wrap}.strike{position:absolute;left:24px;right:24px;top:50%;height:12px;border-radius:6px;background:#e02b2b;transform-origin:0 50%}
@@ -111,6 +118,13 @@ em{font-style:normal;color:${THEME.accent}}
 .cap span{display:inline;background:rgba(11,11,11,.8);border-radius:18px;padding:6px 26px;font-size:58px;box-decoration-break:clone;-webkit-box-decoration-break:clone}.cap.large span{font-size:74px}
 .cap em{color:${THEME.keyword};text-decoration:underline;text-decoration-thickness:6px;text-underline-offset:12px}
 .end{background:rgba(26,2,6,.84);color:#fff;text-align:center}.cta{position:absolute;top:760px;left:60px;width:960px;font-size:110px;font-weight:800;line-height:1.3;color:${THEME.gold}}.cta-sub{position:absolute;top:1120px;width:1080px;font-size:48px}
+.word{display:inline-block;background:${THEME.gold};border-radius:28px;padding:18px 44px;font-size:92px;font-weight:800;max-width:980px;line-height:1.25;box-shadow:0 12px 34px #0005}
+.lt{position:absolute;left:60px;top:950px;max-width:900px;background:#fff;border-left:16px solid ${THEME.accent};border-radius:18px;padding:22px 40px;text-align:left}.lt b{display:block;font-size:54px;font-weight:800}.lt span{display:block;font-size:36px;font-weight:500}
+.head{position:absolute;top:90px;width:1080px;text-align:center;font-size:58px;font-weight:800}
+.two{position:absolute;left:60px;top:230px;width:960px;display:flex;gap:30px}.col{flex:1;min-height:420px;display:flex;align-items:center;justify-content:center;text-align:center;border-radius:28px;background:#fff;color:${THEME.ink};font-size:54px;padding:30px;box-shadow:0 14px 40px #0003}.col.new{background:${THEME.accent};color:#fff}
+.steps{position:absolute;left:120px;top:210px;width:840px;display:flex;flex-direction:column;gap:22px}.step{display:flex;align-items:center;gap:28px;background:#fff;color:${THEME.ink};border-radius:24px;padding:18px 28px;font-size:44px;box-shadow:0 10px 30px #0002}.step i{font-style:normal;flex:none;width:72px;height:72px;border-radius:36px;background:${THEME.accent};color:#fff;text-align:center;line-height:72px}
+.mid{position:absolute;left:0;top:${Math.round((1920 - ph) / 2) - 120}px;width:1080px;height:${ph}px}.mid .tag{color:#fff}.red .num,.red .wm{color:${THEME.gold}}
+.cover .shot,.cover .shot img{height:1920px}
 .brand{left:48px;top:70px}.brand span{background:rgba(11,11,11,.55);color:#fff;border-radius:14px;padding:8px 22px;font-size:34px}`;
   const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=${size.width}, height=${size.height}"><style>${css}</style></head><body>
 <div id="root" data-composition-id="main" data-width="${size.width}" data-height="${size.height}" data-start="0" data-duration="${total}"><div id="stage">
