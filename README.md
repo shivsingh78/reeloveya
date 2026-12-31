@@ -54,9 +54,18 @@ the local Ollama model when selected; what is still not understood is reported, 
         ~/.venvs/whisper/bin/python -c 'from faster_whisper import WhisperModel; WhisperModel("small.en")'   # downloads the model once
 
    `small.en` is English only. For Hindi or Hinglish download a multilingual model the same way and set
-   `TRANSCRIBE_MODEL`. If the words cover little of the audible speech they are discarded, not captioned.
+   `TRANSCRIBE_MODEL` (tested: `large-v3-turbo`). A Hindi project with an English-only model is refused before any work.
+   The brand and names in "About the business" are spelled as you typed them, and everyday English words are written in
+   English; the footage analysis lists every word that was respelled. If the words cover little of the audible speech they are discarded, not captioned.
 3. For model-assisted plans set `AI_PROVIDER=ollama` and, on a CPU-only laptop, `OLLAMA_NUM_THREAD=4`.
    Any other provider setting gives a labelled rule-based plan; the editor never calls a paid service.
+
+**Automatic review.** Each preview and export is measured (length, sync, loudness, black or frozen picture, empty panels) and
+checked by rules (captions over a face, repeated pictures, scenes that rules made because the model failed). The findings are
+listed beside the preview with a button that applies the suggested fixes. It does not judge taste or meaning.
+When the local model fails, the page says which scenes rules made and offers to ask again.
+
+To measure one recording end to end without corrections, use `scripts/measure-edit.ts` (usage is at the top of the file).
 
 Previews are 540p. Exports are 1080p, or 4K for a 16:9 project from 4K footage. A reference link is stored but
 never downloaded. There is no visual model, so the editor does not know what is on screen.

@@ -21,7 +21,7 @@ export function planAt(db: Database, projectId: string, version: number): EditPl
 }
 
 /** Adds the next version. Any earlier approval stops counting. Run inside repo.update. */
-export function addPlan(db: Database, projectId: string, body: PlanBody, extra: Pick<EditPlan, "planner" | "parentVersion" | "changes" | "feedback" | "key">): EditPlan {
+export function addPlan(db: Database, projectId: string, body: PlanBody, extra: Pick<EditPlan, "planner" | "ai" | "parentVersion" | "changes" | "feedback" | "key">): EditPlan {
   const existing = extra.key ? db.editPlans.find(p => p.projectId === projectId && p.key === extra.key) : undefined;
   if (existing) return existing;
   const plan: EditPlan = { ...body, ...extra, id: newId(), version: latestVersion(db, projectId) + 1, createdAt: now() };

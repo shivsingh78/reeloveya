@@ -6,17 +6,17 @@ import { data as block } from "../ai/prompts.ts";
 import { aiChoice } from "../env.ts";
 import type { LlmProvider } from "../ai/provider.ts";
 import { AppError } from "../store.ts";
-import { cropFor, cuesFor, SIZES } from "./timeline.ts";
+import { cropFor, cuesFor, MAX_CLIPS, SIZES } from "./timeline.ts";
 export { cropFor, cuesFor, SIZES };
 import { calloutsFor, cutawaysFor, emphatic } from "./context.ts";
 import { mergeStyle, fromDescription } from "./references.ts";
 import { fitTarget, refine, type Dropped, type Segment, type Source } from "./select.ts";
 export type { Segment, Source } from "./select.ts";
 import { LAYOUTS, TEMPLATES } from "./types.ts";
-import type { Aspect, Characteristics, Clip, EditMedia, EditPlan, EditReference, MediaAnalysis, PlanBody } from "./types.ts";
+import type { AiReport, Aspect, Characteristics, Clip, EditMedia, EditPlan, EditReference, MediaAnalysis, PlanBody } from "./types.ts";
 
 const round = (n: number) => Math.round(n * 1000) / 1000;
-const PAD = 0.15, MAX_CLIPS = 80;
+const PAD = 0.15;
 
 const time = z.number().min(0).max(86_400);
 export const planSchema = z.strictObject({
@@ -25,7 +25,7 @@ export const planSchema = z.strictObject({
     id: z.string().regex(/^c\d+$/), mediaId: z.string().min(1), start: time, end: time,
     framing: z.enum(["fit", "crop"]), cropX: z.number().min(0).max(1), zoom: z.enum(["none", "punch", "slow"]), speed: z.number().min(0.75).max(2).optional(),
     transition: z.strictObject({ type: z.enum(["cut", "fade", "crossfade"]), duration: z.number().min(0).max(0.5) }),
-    captions: z.array(z.strictObject({ start: time, end: time, text: z.string().min(1).max(90), words: z.array(z.strictObject({ start: time, end: time, word: z.string().min(1).max(60) })).max(12).optional(), key: z.string().max(60).optional() })).max(200),
+    captions: z.array(z.strictObject({ start: time, end: time, text: z.string().min(1).max(90), words: z.array(z.strictObject({ start: time, end: time, word: z.string().min(1).max(60) })).max(12).optional(), key: z.string().max(60).optional() })).max(2000),
     scene: z.strictObject({
       template: z.enum(TEMPLATES), layout: z.enum(LAYOUTS), title: z.string().max(60).optional(), value: z.number().int().min(0).max(1_000_000_000).optional(),
       items: z.array(z.strictObject({ text: z.string().max(30), at: time })).max(4).optional(), assets: z.array(z.string()).max(9).optional(), reason: z.string().max(120),
@@ -160,7 +160,11 @@ export function buildPlan(input: { projectId: string; aspect: Aspect; sources: S
   }
   // A fast style, or a face to punch in on, gets framing changes inside long takes.
   const every = style.pace === "fast" ? 2.5 : style.zoom !== "none" && sources.some(s => s.analysis.subject) ? 6 : 0;
-  const pieces = takes.flatMap(s => (every ? splitLong(s, byMedia.get(s.mediaId)!.analysis, every) : [s]).map((p, i) => ({ ...p, split: i > 0 }))).slice(0, MAX_CLIPS);
+  if (takes.length > MAX_CLIPS) throw new AppError(`This footage needs ${takes.length} separate cuts and one plan holds ${MAX_CLIPS}. Nothing was dropped and no plan was saved: set a target length, or upload the recording in shorter parts.`, 422);
+  const divide = (every: number) => takes.flatMap(s => (every ? splitLong(s, byMedia.get(s.mediaId)!.analysis, every) : [s]).map((p, i) => ({ ...p, split: i > 0 })));
+  // Dividing long takes is only for framing, so a long video is divided less often rather than cut short.
+  let step = every, pieces = divide(step);
+  while (pieces.length > MAX_CLIPS) pieces = divide(step = step > 3600 ? 0 : step * 1.5);
   const punch = choice.zoom === "punch" || (every === 6 && choice.zoom === "none" && style.zoom === undefined);
 
   let previous = 0;
@@ -216,7 +220,7 @@ export function buildPlan(input: { projectId: string; aspect: Aspect; sources: S
   };
 }
 
-export async function makePlan(input: { projectId: string; aspect: Aspect; sources: Source[]; refs: EditReference[]; brief?: Brief; broll?: EditMedia[] }, llm?: LlmProvider): Promise<PlanBody & { planner: EditPlan["planner"] }> {
+export async function makePlan(input: { projectId: string; aspect: Aspect; sources: Source[]; refs: EditReference[]; brief?: Brief; broll?: EditMedia[] }, llm?: LlmProvider): Promise<PlanBody & Pick<EditPlan, "planner" | "ai">> {
   const started = Date.now();
   const brief = input.brief ?? {};
   // What the user typed for this edit outranks any reference.
@@ -229,6 +233,7 @@ export async function makePlan(input: { projectId: string; aspect: Aspect; sourc
   for (const r of input.refs) if (r.status !== "usable") limitations.push(`Reference not used, ${r.label}: ${r.limitations[0] ?? "unavailable"}`);
   let choice = fallbackChoice(units, style);
   let planner: EditPlan["planner"] = { source: "fallback", ms: 0, note: "" };
+  const ai: AiReport = { calls: 0, asked: 1, accepted: 0, retried: 0, failures: [], fallback: [] };
 
   if (aiChoice() !== "ollama") planner.note = "Rule-based plan: AI_PROVIDER is not ollama, so no model was asked.";
   else try {
@@ -241,6 +246,7 @@ export async function makePlan(input: { projectId: string; aspect: Aspect; sourc
     };
     const total = units.reduce((n, s) => n + s.end - s.start, 0);
     const kept = (ids: string[]) => units.filter(s => ids.includes(s.id)).reduce((n, s) => n + s.end - s.start, 0);
+    ai.calls++;
     const result = await runTask("editplan", `Plan this edit.\n${block(request)}`, {
       provider: llm,
       check: v => !listable ? "" : !v.keep.length || new Set(v.keep).size !== v.keep.length || v.keep.some((id: string) => !units.some(s => s.id === id))
@@ -254,16 +260,19 @@ export async function makePlan(input: { projectId: string; aspect: Aspect; sourc
       transition: style.transition ?? v.transition, zoom: style.zoom ?? (style.pace === "fast" ? "punch" : v.zoom),
     };
     planner = { source: "ollama", model: result.model, ms: 0, note: v.rationale };
+    ai.accepted = 1;
   } catch (e: any) {
     planner.note = `Rule-based plan because the local model failed: ${String(e?.message).slice(0, 200)}`;
+    ai.failures.push(String(e?.message).slice(0, 200));
+    limitations.unshift(planner.note);
   }
   const body = buildPlan({ ...input, segments, dropped: [...dropped, ...skipped], units, choice, style, limitations });
   planner.ms = Date.now() - started;
-  return { ...validatePlan(body, input.projectId, [...input.sources.map(s => s.media), ...(input.broll ?? [])]), planner };
+  return { ...validatePlan(body, input.projectId, [...input.sources.map(s => s.media), ...(input.broll ?? [])]), planner, ai };
 }
 
 /** The editable part of a stored plan, without its bookkeeping. */
 export function planBody(plan: EditPlan): PlanBody {
-  const { id: _i, version: _v, createdAt: _c, planner: _p, parentVersion: _pv, changes: _ch, feedback: _f, key: _k, ...body } = plan;
+  const { id: _i, version: _v, createdAt: _c, planner: _p, ai: _a, parentVersion: _pv, changes: _ch, feedback: _f, key: _k, ...body } = plan;
   return body;
 }

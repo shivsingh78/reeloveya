@@ -23,7 +23,7 @@ chmodSync(fake, 0o755);
 const mock = await startMockOllama();
 const env = {
   ...process.env, REELOVEYA_DATA_DIR: data, DATABASE_URL: process.env.E2E_DATABASE_URL || "", APP_MODE: "demo", APP_URL: base, AUTH_SECRET: randomBytes(24).toString("hex"),
-  MONTHLY_API_BUDGET_USD: "0", AI_PROVIDER: "ollama", OLLAMA_BASE_URL: mock.url, TRANSCRIBE_PYTHON: fake,
+  MONTHLY_API_BUDGET_USD: "0", AI_PROVIDER: "ollama", OLLAMA_BASE_URL: mock.url, OLLAMA_MODEL: "qwen3:4b-instruct", TRANSCRIBE_PYTHON: fake, TRANSCRIBE_MODEL: "stand-in",
   APIFY_ENABLED: "false", OPENAI_ENABLED: "false", OPENAI_API_KEY: "", SARVAM_ENABLED: "false", PEXELS_ENABLED: "false",
   NODE_OPTIONS: `--import ${path.join(root, "tests/block-external.mjs")}`,
 };

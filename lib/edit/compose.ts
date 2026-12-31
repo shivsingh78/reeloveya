@@ -6,11 +6,24 @@ import { config } from "../env.ts";
 import { esc, FONTS } from "../render/composition.ts";
 import { ffmpegPath, ffprobePath, run } from "../render/probe.ts";
 import { FPS, frameCount } from "./timeline.ts";
-import type { Clip, PlanBody } from "./types.ts";
+import type { Clip, PlanBody, SceneSpec } from "./types.ts";
 
 /** Split layout: share of the height taken by the panel. */
 export const PANEL = 0.44;
+/** How visible a listed line is before it is said. */
+const WAITING = 0.45;
 export const THEME = { panel: "#5C0813", cream: "#FBF1E4", accent: "#C41F1F", keyword: "#FF6257", gold: "#F5DD4B", ink: "#14100F" };
+
+/** A size at which the text takes at most `lines` lines of this width, so nothing below it is ever written over. */
+export function fit(text: string, base: number, width: number, lines: number): number {
+  const longest = Math.max(1, ...text.split(/\s+/).map(w => [...w].length)), all = [...text].length;
+  // 0.64 em is a wide average for the bold font. Part of each line is lost where a word does not fit.
+  return Math.floor(Math.min(base, width / (longest * 0.64), lines === 1 ? width / (all * 0.64) : (width * lines * 0.8) / (all * 0.64)));
+}
+
+/** Where captions go in a scene. Graphics own the middle of the frame in these layouts, so captions leave it to them. */
+export const captionPlace = (scene: SceneSpec | undefined, asked: PlanBody["captions"]["position"]) =>
+  scene && (scene.layout === "card" || scene.template === "lowerthird") ? "bottom" : asked;
 
 export interface Segment { clip: Clip; plan: Pick<PlanBody, "captions" | "cta" | "brand">; assets: string[]; still?: string; out: string }
 
@@ -35,36 +48,41 @@ export function sceneHtml(segments: Segment[], size: { width: number; height: nu
       const panel = s.layout === "split" ? "panel cream" : s.layout === "card" ? "cover red" : s.template === "lowerthird" ? "low" : "over";
       const img = (i: number, cls = "") => assets[i] ? `<img class="${cls}" src="${esc(assets[i])}" alt="">` : "";
       const title = s.title ? esc(s.title) : "";
+      const size = (text: string | undefined, base: number, width: number, lines = 2) => ` style="font-size:${fit(text ?? "", base, width, lines)}px"`;
+      const listed = (width: number, base: number) => ` style="font-size:${Math.min(...items.map(it => fit(it.text, base, width, 2)))}px"`;
       let body = "";
-      if (s.template === "hook") body = `<div class="pill big" id="${id}">${title.replace("→", "<em>→</em>")}</div>`;
-      else if (s.template === "strike") body = `<div class="pill big" id="${id}">${title}<i class="strike" id="${id}x"></i></div>`;
+      if (s.template === "hook") body = `<div class="pill big" id="${id}"${size(s.title, 60, 900)}>${title.replace("→", "<em>→</em>")}</div>`;
+      else if (s.template === "strike") body = `<div class="pill big" id="${id}"${size(s.title, 60, 900, 1)}>${title}<i class="strike" id="${id}x"></i></div>`;
       else if (s.template === "flow" || s.template === "channels") body = `<div class="row">${items.map((it, i) => `<div class="pill" id="${id}i${i}">${esc(it.text)}</div>`).join("")}</div>`;
       // A real screenshot replaces the drawing; the drawing shows only the words chosen for this scene.
       else if ((s.template === "window" || s.template === "chat") && assets.length) body = `<div class="shot" id="${id}">${img(0)}</div>`;
-      else if (s.template === "window") body = `<div class="win" id="${id}"><div class="bar">${title}</div><div class="rows">${items.slice(0, -1).map(it => `<p>${esc(it.text)}<b></b></p>`).join("")}${items.length ? `<div class="btn" id="${id}b">${esc(items.at(-1)!.text)}</div>` : ""}</div></div><div class="tag">Sample screen</div>`;
-      else if (s.template === "counter") body = `<div class="num" id="${id}">0</div><div class="sub">${title}</div><div class="dots"></div>`;
-      else if (s.template === "checklist") body = `<div class="card" id="${id}">${img(0, "photo")}<div class="ticks">${items.map((it, i) => `<div class="tick" id="${id}i${i}">${esc(it.text)}<span>✓</span></div>`).join("")}</div></div><div class="tag">Sample message</div>`;
-      else if (s.template === "product") body = `<div class="card" id="${id}">${img(0, "photo")}<div class="bars"><b></b><b></b></div>${title ? `<div class="btn" id="${id}b">${title}</div>` : ""}</div><div class="tag">Sample message</div>`;
+      else if (s.template === "window") body = `<div class="win" id="${id}"><div class="bar"${size(s.title, 40, 620, 1)}>${title}</div><div class="rows">${items.slice(0, -1).map((it, i) => `<p id="${id}i${i}"><span${size(it.text, 36, 340)}>${esc(it.text)}</span><b></b></p>`).join("")}${items.length ? `<div class="btn" id="${id}b"${size(items.at(-1)!.text, 42, 560, 1)}>${esc(items.at(-1)!.text)}</div>` : ""}</div></div><div class="tag">Sample screen</div>`;
+      else if (s.template === "counter") body = `<div class="num" id="${id}"${size(String(s.value ?? 0), 250, 980, 1)}>0</div><div class="sub"${size(s.title, 52, 940, 1)}>${title}</div><div class="dots"></div>`;
+      else if (s.template === "checklist") body = `<div class="card" id="${id}">${img(0, "photo") || (title ? `<div class="bar"${size(s.title, 40, 620, 1)}>${title}</div>` : "")}<div class="ticks">${items.map((it, i) => `<div class="tick" id="${id}i${i}"${size(it.text, 40, 520, 1)}>${esc(it.text)}<span>✓</span></div>`).join("")}</div></div><div class="tag">Sample message</div>`;
+      else if (s.template === "product") body = `<div class="card" id="${id}">${img(0, "photo")}<div class="bars"><b></b><b></b></div>${title ? `<div class="btn" id="${id}b"${size(s.title, 42, 560, 1)}>${title}</div>` : ""}</div><div class="tag">Sample message</div>`;
       else if (s.template === "chat") body = `<div class="bub in" id="${id}"><small>Customer</small>${esc(items[0]?.text ?? "")}</div>${items[1] ? `<div class="bub out" id="${id}b"><small>${esc(plan.brand ?? "Business")}</small>${esc(items[1].text)}</div>` : ""}<div class="tag">Sample chat</div>`;
-      else if (s.template === "wordmark") body = `<div class="wm" id="${id}">${title}</div><div class="rule" id="${id}r"></div>`;
-      else if (s.template === "previous") body = `<div class="prev" id="${id}">${still ? `<img src="${esc(still)}" alt="">` : ""}<div class="play">▶</div></div><div class="sub low">${title}</div>`;
+      else if (s.template === "wordmark") body = `<div class="wm" id="${id}"${size(s.title, 150, 980, 1)}>${title}</div><div class="rule" id="${id}r"></div>`;
+      else if (s.template === "previous") body = `<div class="prev" id="${id}">${still ? `<img src="${esc(still)}" alt="">` : ""}<div class="play">▶</div></div><div class="sub low"${size(s.title, 52, 940, 1)}>${title}</div>`;
       else if (s.template === "broll") body = assets.length > 1 ? `<div class="grid" id="${id}">${assets.slice(0, 6).map((_, i) => img(i)).join("")}</div>` : `<div class="shot" id="${id}">${img(0)}</div>`;
-      else if (s.template === "callout") body = `<div class="word" id="${id}">${title}</div>`;
-      else if (s.template === "lowerthird") body = `<div class="lt" id="${id}"><b>${title}</b>${items[0] ? `<span>${esc(items[0].text)}</span>` : ""}</div>`;
-      else if (s.template === "compare") body = `${title ? `<div class="head">${title}</div>` : ""}<div class="two">${items.slice(0, 2).map((it, i) => `<div class="col${i ? " new" : ""}" id="${id}i${i}">${esc(it.text)}</div>`).join("")}</div>`;
-      else if (s.template === "steps") body = `${title ? `<div class="head">${title}</div>` : ""}<div class="steps">${items.map((it, i) => `<div class="step" id="${id}i${i}"><i>${i + 1}</i>${esc(it.text)}</div>`).join("")}</div>`;
+      else if (s.template === "callout") body = `<div class="word" id="${id}"${size(s.title, 92, 880)}>${title}</div>`;
+      else if (s.template === "lowerthird") body = `<div class="lt" id="${id}"><b${size(s.title, 54, 800)}>${title}</b>${items[0] ? `<span>${esc(items[0].text)}</span>` : ""}</div>`;
+      else if (s.template === "compare") body = `<div class="list">${title ? `<div class="head" id="${id}"${size(s.title, 58, 940)}>${title}</div>` : ""}<div class="two"${listed(360, 54)}>${items.slice(0, 2).map((it, i) => `<div class="col${i ? " new" : ""}" id="${id}i${i}">${esc(it.text)}</div>`).join("")}</div></div>`;
+      else if (s.template === "steps") body = `<div class="list">${title ? `<div class="head" id="${id}"${size(s.title, 58, 940)}>${title}</div>` : ""}<div class="steps"${listed(640, 44)}>${items.map((it, i) => `<div class="step" id="${id}i${i}"><i>${i + 1}</i>${esc(it.text)}</div>`).join("")}</div></div>`;
       // A full-screen graphic sits in the middle of the frame; a picture fills it.
       if (s.layout === "card" && !body.includes('class="shot"')) body = `<div class="mid">${body}</div>`;
       block(t0, t0 + speech, panel, body);
-      // Entrances, then whatever lands on a particular word.
-      if (s.template === "compare" || s.template === "steps") items.forEach((it, i) => pop(`#${id}i${i}`, at(it.at), "y:40,opacity:0"));
+      // Entrances, then whatever lands on a particular word. A panel covers part of the picture from its first frame, so
+      // what it lists is there from the start, faint, and each line lights up when it is said.
+      const light = (i: number, when: number) => js.push(`tl.fromTo("#${id}i${i}",{opacity:${WAITING},scale:0.97},{opacity:1,scale:1,duration:0.22,ease:"power2.out",immediateRender:true},${when.toFixed(3)});`);
+      if (s.template === "compare" || s.template === "steps") { items.forEach((it, i) => light(i, at(it.at))); if (title) pop(`#${id}`, t0, "y:20,opacity:0"); }
       else if (s.template === "hook") pop(`#${id}`, t0, "y:-40,opacity:0");
       else if (s.template === "flow" || s.template === "channels") items.forEach((it, i) => pop(`#${id}i${i}`, at(it.at), "y:-40,opacity:0"));
       else pop(`#${id}`, t0);
       if (s.template === "strike") js.push(`tl.fromTo("#${id}x",{scaleX:0},{scaleX:1,duration:0.3,immediateRender:true},${first.toFixed(3)});`);
       if (s.template === "window" || s.template === "product") js.push(`tl.to("#${id}b",{scale:0.93,duration:0.1,yoyo:true,repeat:1},${Math.min(first + 0.5, t0 + speech - 0.3).toFixed(3)});`);
       if (s.template === "counter") js.push(`tl.fromTo("#${id}",{textContent:0},{textContent:${Number(s.value) || 0},duration:${Math.max(0.6, Math.min(1.5, first - t0 + 0.4)).toFixed(3)},snap:{textContent:1},ease:"power1.out"},${t0.toFixed(3)});`);
-      if (s.template === "checklist") items.forEach((it, i) => pop(`#${id}i${i}`, at(it.at), "scale:0.4,opacity:0"));
+      if (s.template === "checklist") items.forEach((it, i) => light(i, at(it.at)));
+      if (s.template === "window" && !assets.length) items.slice(0, -1).forEach((it, i) => light(i, at(it.at)));
       if (s.template === "chat") pop(`#${id}b`, Math.min(first + 0.35, t0 + speech - 0.4));
       if (s.template === "wordmark") js.push(`tl.fromTo("#${id}r",{scaleX:0},{scaleX:1,duration:0.5,immediateRender:true},${t0.toFixed(3)});`);
       if (s.template === "broll" || s.template === "previous") js.push(`tl.fromTo("#${id} img",{scale:1},{scale:1.08,duration:${speech.toFixed(3)},ease:"none"},${t0.toFixed(3)});`);
@@ -72,7 +90,7 @@ export function sceneHtml(segments: Segment[], size: { width: number; height: nu
     if (plan.captions.enabled) for (const q of c.captions) {
       const key = q.key?.toLowerCase();
       const text = q.text.split(/\s+/).map(w => key && w.toLowerCase().includes(key) ? `<em>${esc(w)}</em>` : esc(w)).join(" ");
-      const id = block(at(q.start), Math.max(at(q.start) + 0.1, at(q.end)), `cap ${plan.captions.position}${plan.captions.size === "large" ? " large" : ""}`, `<span>${text}</span>`);
+      const id = block(at(q.start), Math.max(at(q.start) + 0.1, at(q.end)), `cap ${captionPlace(s, plan.captions.position)}${plan.captions.size === "large" ? " large" : ""}`, `<span>${text}</span>`);
       js.push(`tl.fromTo("#${id} span",{y:18},{y:0,duration:0.12,immediateRender:true},${at(q.start).toFixed(3)});`);
     }
     if (c.tail && plan.cta) {
@@ -94,7 +112,7 @@ export function sceneHtml(segments: Segment[], size: { width: number; height: nu
 .seg{position:absolute;visibility:hidden}.panel{left:0;top:0;width:1080px;height:${ph}px;overflow:hidden}.cover{left:0;top:0;width:1080px;height:1920px;overflow:hidden}
 .low{left:0;top:0;width:1080px}.cream{background:${THEME.cream}}.red{background:${THEME.panel};color:#fff}.over{left:0;top:210px;width:1080px;text-align:center}
 em{font-style:normal;color:${THEME.accent}}
-.pill{display:inline-block;position:relative;background:#fff;border-radius:26px;padding:20px 34px;font-size:46px;box-shadow:0 10px 30px #0004}.pill.big{font-size:60px;font-weight:800;max-width:980px}
+.pill{display:inline-block;position:relative;background:#fff;border-radius:26px;padding:20px 34px;font-size:46px;box-shadow:0 10px 30px #0004}.pill.big{font-weight:800;max-width:980px;line-height:1.25}
 .row{display:flex;justify-content:center;gap:22px;flex-wrap:wrap}.strike{position:absolute;left:24px;right:24px;top:50%;height:12px;border-radius:6px;background:#e02b2b;transform-origin:0 50%}
 .win,.card{position:absolute;left:190px;top:110px;width:700px;background:#fff;border-radius:30px;overflow:hidden;box-shadow:0 18px 50px #5c081340}
 .bar{height:96px;background:${THEME.panel};color:#fff;font-size:40px;line-height:96px;padding-left:36px}.rows{padding:20px 36px 36px}
@@ -120,9 +138,9 @@ em{font-style:normal;color:${THEME.accent}}
 .end{background:rgba(26,2,6,.84);color:#fff;text-align:center}.cta{position:absolute;top:760px;left:60px;width:960px;font-size:110px;font-weight:800;line-height:1.3;color:${THEME.gold}}.cta-sub{position:absolute;top:1120px;width:1080px;font-size:48px}
 .word{display:inline-block;background:${THEME.gold};border-radius:28px;padding:18px 44px;font-size:92px;font-weight:800;max-width:980px;line-height:1.25;box-shadow:0 12px 34px #0005}
 .lt{position:absolute;left:60px;top:950px;max-width:900px;background:#fff;border-left:16px solid ${THEME.accent};border-radius:18px;padding:22px 40px;text-align:left}.lt b{display:block;font-size:54px;font-weight:800}.lt span{display:block;font-size:36px;font-weight:500}
-.head{position:absolute;top:90px;width:1080px;text-align:center;font-size:58px;font-weight:800}
-.two{position:absolute;left:60px;top:230px;width:960px;display:flex;gap:30px}.col{flex:1;min-height:420px;display:flex;align-items:center;justify-content:center;text-align:center;border-radius:28px;background:#fff;color:${THEME.ink};font-size:54px;padding:30px;box-shadow:0 14px 40px #0003}.col.new{background:${THEME.accent};color:#fff}
-.steps{position:absolute;left:120px;top:210px;width:840px;display:flex;flex-direction:column;gap:22px}.step{display:flex;align-items:center;gap:28px;background:#fff;color:${THEME.ink};border-radius:24px;padding:18px 28px;font-size:44px;box-shadow:0 10px 30px #0002}.step i{font-style:normal;flex:none;width:72px;height:72px;border-radius:36px;background:${THEME.accent};color:#fff;text-align:center;line-height:72px}
+.list{position:absolute;left:0;top:0;width:1080px;height:${ph}px;padding:60px 60px 40px;display:flex;flex-direction:column;justify-content:center;gap:36px}.head{text-align:center;font-weight:800;line-height:1.2}
+.two{display:flex;gap:30px}.col{overflow-wrap:anywhere}.col{flex:1;min-height:420px;display:flex;align-items:center;justify-content:center;text-align:center;border-radius:28px;background:#fff;color:${THEME.ink};line-height:1.25;padding:30px;box-shadow:0 14px 40px #0003}.col.new{background:${THEME.accent};color:#fff}
+.steps{margin:0 60px;display:flex;flex-direction:column;gap:20px}.step{display:flex;align-items:center;gap:28px;background:#fff;color:${THEME.ink};border-radius:24px;padding:14px 28px;line-height:1.2;box-shadow:0 10px 30px #0002}.step i{font-style:normal;flex:none;width:72px;height:72px;border-radius:36px;background:${THEME.accent};color:#fff;text-align:center;line-height:72px}
 .mid{position:absolute;left:0;top:${Math.round((1920 - ph) / 2) - 120}px;width:1080px;height:${ph}px}.mid .tag{color:#fff}.red .num,.red .wm{color:${THEME.gold}}
 .cover .shot,.cover .shot img{height:1920px}
 .brand{left:48px;top:70px}.brand span{background:rgba(11,11,11,.55);color:#fff;border-radius:14px;padding:8px 22px;font-size:34px}`;

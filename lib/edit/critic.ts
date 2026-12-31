@@ -3,19 +3,19 @@
 import path from "node:path";
 import { ffmpegPath, ffprobePath, run } from "../render/probe.ts";
 import { applyOps, type Op } from "./revise.ts";
+import { captionPlace, PANEL } from "./compose.ts";
 import { planDuration } from "./timeline.ts";
 import type { Source } from "./select.ts";
-import type { PlanBody } from "./types.ts";
+import type { AiReport, Finding as Stored, PlanBody } from "./types.ts";
 
-export interface Finding {
-  scene: number; time: number; code: string; severity: "blocking" | "major" | "minor";
-  evidence: string; fix?: string; op?: Op; confidence: number;
-}
+export type Finding = Stored & { op?: Op };
 export const WEIGHT = { blocking: 10, major: 4, minor: 1 } as const;
 export const score = (findings: Finding[]) => Math.max(0, 100 - findings.reduce((n, f) => n + WEIGHT[f.severity], 0));
 export const NOT_CHECKED = ["Whether graphics look right or fit the meaning (no vision model)", "Caption spelling (no reference text)", "Audio by ear"];
 
-export interface Measured { duration: number; video: number; audio: number; loudness?: number; peak?: number; black: [number, number][]; frozen: [number, number][] }
+export interface Measured { duration: number; video: number; audio: number; loudness?: number; peak?: number; black: [number, number][]; frozen: [number, number][]; panels?: Panel[] }
+/** How much picture detail a graphic panel holds shortly after it appears: the spread of its brightness, 0 to 255. */
+export interface Panel { clip: string; time: number; detail: number }
 
 export async function measure(file: string): Promise<Measured> {
   const { stdout } = await run(ffprobePath(), ["-v", "error", "-show_entries", "stream=codec_type,duration:format=duration", "-of", "json", path.resolve(file)], { timeout: 60_000 });
@@ -31,8 +31,29 @@ export async function measure(file: string): Promise<Measured> {
   };
 }
 
+/** Seconds a viewer may look at a panel before it shows something. */
+export const PANEL_BY = 0.4;
+/** Below this a panel is a flat colour. A panel with one short line of faint text measures about 8. */
+export const BLANK = 4;
+/** Looks at each split or full-screen graphic once, just after it should have filled. */
+export async function measurePanels(file: string, plan: PlanBody): Promise<Panel[]> {
+  const out: Panel[] = [];
+  let at = 0;
+  for (const c of plan.clips) {
+    const from = at;
+    at += planDuration([{ ...c, transition: { type: "cut", duration: 0 } }]) - (c.transition.type === "crossfade" ? c.transition.duration : 0);
+    if (c.scene?.layout !== "split" && c.scene?.layout !== "card") continue;
+    const time = Math.round((from + PANEL_BY) * 100) / 100;
+    const { stdout } = await run(ffmpegPath(), ["-v", "error", "-ss", String(time), "-i", path.resolve(file), "-frames:v", "1", "-vf", `crop=iw:ih*${c.scene.layout === "card" ? 0.68 : PANEL}:0:0,scale=108:-2,format=gray`, "-f", "rawvideo", "-"], { timeout: 60_000, encoding: "buffer", maxBuffer: 1024 * 1024 }) as unknown as { stdout: Buffer };
+    if (!stdout.length) continue;
+    const mean = stdout.reduce((n, v) => n + v, 0) / stdout.length;
+    out.push({ clip: c.id, time, detail: Math.round(Math.sqrt(stdout.reduce((n, v) => n + (v - mean) ** 2, 0) / stdout.length) * 10) / 10 });
+  }
+  return out;
+}
+
 /** `locked` scenes were approved by a person: they are reported on but never changed. */
-export function critique(plan: PlanBody, m: Measured, sources: Source[], locked = new Set<string>()): Finding[] {
+export function critique(plan: PlanBody, m: Measured, sources: Source[], locked = new Set<string>(), ai?: AiReport): Finding[] {
   const findings: Finding[] = [];
   let at = 0;
   const placed = plan.clips.map(c => { const from = at, speech = (c.end - c.start) / (c.speed ?? 1); at += speech + (c.tail ?? 0); return { c, from, speech }; });
@@ -46,7 +67,7 @@ export function critique(plan: PlanBody, m: Measured, sources: Source[], locked 
   const expected = planDuration(plan.clips);
   if (Math.abs(m.duration - expected) > 0.15) add(whole, { code: "length", severity: "blocking", evidence: `The file lasts ${m.duration.toFixed(2)} s; the plan is ${expected.toFixed(2)} s`, confidence: 1 });
   if (Math.abs(m.video - m.audio) > 0.1) add(whole, { code: "sync", severity: "blocking", evidence: `Picture ${m.video.toFixed(2)} s, sound ${m.audio.toFixed(2)} s`, confidence: 1 });
-  if (Number.isFinite(m.loudness) && Math.abs(m.loudness! + 14) > 3) add(whole, { code: "loudness", severity: "major", evidence: `${m.loudness} LUFS; the target is -14`, confidence: 1, ...(plan.audio.normalize ? {} : { fix: "Level the audio", op: { op: "audio" as const, normalize: true } }) });
+  if (Number.isFinite(m.loudness) && Math.abs(m.loudness! + 14) > 1) add(whole, { code: "loudness", severity: "major", evidence: `${m.loudness} LUFS; the target is -14`, confidence: 1, ...(plan.audio.normalize ? {} : { fix: "Level the audio", op: { op: "audio" as const, normalize: true } }) });
   if (Number.isFinite(m.peak) && m.peak! > -0.5) add(whole, { code: "clipping", severity: "major", evidence: `True peak ${m.peak} dBFS`, confidence: 0.9 });
   for (const [s, e] of m.black) add(sceneAt(s), { code: "black", severity: "blocking", evidence: `Black picture from ${s.toFixed(1)} to ${e.toFixed(1)} s`, confidence: 0.95 }, s);
   for (const [s, e] of m.frozen) {
@@ -55,7 +76,23 @@ export function critique(plan: PlanBody, m: Measured, sources: Source[], locked 
     add(p, { code: "frozen", severity: "major", evidence: `Picture does not move from ${s.toFixed(1)} to ${e.toFixed(1)} s`, confidence: 0.7 }, s);
   }
 
+  for (const q of m.panels ?? []) if (q.detail < BLANK) {
+    const p = placed.find(x => x.c.id === q.clip);
+    if (p) add(p, { code: "blank-panel", severity: "major", evidence: `The panel is still empty ${PANEL_BY} s after it appears`, fix: "Keep the speaker on screen", op: { op: "visual", on: false, clips: [q.clip] }, confidence: 0.85 }, q.time);
+  }
+  // A rough cut has no captions, zooms or graphics yet, so only what was measured applies to it.
+  if (plan.stage === "rough") return findings;
+  for (const f of ai?.fallback ?? []) {
+    const p = placed.find(x => x.c.id === `c${f.scene}`);
+    if (p) add(p, { code: "rule-made", severity: "minor", evidence: `Rules chose this scene, not the model: ${f.why}`, confidence: 1 });
+  }
+  const pictures = new Map<string, number>();
   for (const [i, p] of placed.entries()) {
+    for (const id of p.c.scene?.assets ?? []) {
+      const before = pictures.get(id);
+      if (before) add(p, { code: "repeated-picture", severity: "minor", evidence: `The same picture as in scene ${before}`, fix: "Keep the speaker on screen", op: { op: "visual", on: false, clips: [p.c.id] }, confidence: 0.7 });
+      else pictures.set(id, Number(p.c.id.slice(1)));
+    }
     const { c } = p, template = c.scene?.template ?? "talk";
     if (c.scene?.need?.status === "missing") add(p, { code: "missing-asset", severity: "major", evidence: `Wants: ${c.scene.need.what}`, fix: undefined, confidence: 0.9 });
     if (i && template !== "talk" && template !== "channels" && template === placed[i - 1].c.scene?.template)
@@ -70,8 +107,9 @@ export function critique(plan: PlanBody, m: Measured, sources: Source[], locked 
     if (!talking && p.speech > 2.5) add(p, { code: "no-caption", severity: "major", evidence: `${p.speech.toFixed(1)} s with no caption`, confidence: 0.6 });
     // The face is measured in the source; cropping sideways keeps its height in the frame.
     const face = sources.find(s => s.media.id === c.mediaId)?.analysis.subject;
-    if (plan.captions.enabled && face && c.scene?.layout !== "split" && c.scene?.layout !== "card" && plan.captions.position !== "bottom") {
-      const line = plan.captions.position === "middle" ? 0.5 : 0.48;
+    const place = captionPlace(c.scene, plan.captions.position);
+    if (plan.captions.enabled && face && c.scene?.layout !== "split" && c.scene?.layout !== "card" && place !== "bottom") {
+      const line = place === "middle" ? 0.5 : 0.48;
       if (Math.abs(face.cy - line) < face.size / 2 + 0.06) add(p, { code: "caption-over-face", severity: "major", evidence: `Captions sit at ${Math.round(line * 100)}% of the height, where the face is`, fix: "Move captions to the bottom", op: { op: "captions", position: "bottom" }, confidence: 0.75 });
     }
   }
@@ -82,4 +120,14 @@ export function critique(plan: PlanBody, m: Measured, sources: Source[], locked 
 export function fixes(plan: PlanBody, findings: Finding[], sources: Source[]): { body: PlanBody; changes: string[] } | undefined {
   const ops = new Map(findings.filter(f => f.op).map(f => [JSON.stringify(f.op), f.op!]));
   return ops.size ? applyOps(plan, [...ops.values()], sources) : undefined;
+}
+
+/** Checks a finished render against its plan. A check that cannot run says so; it never spoils the render. */
+export async function review(file: string, plan: PlanBody, sources: Source[], ai?: AiReport): Promise<{ findings: Finding[]; score: number }> {
+  try {
+    const findings = critique(plan, { ...await measure(file), panels: plan.stage === "rough" ? [] : await measurePanels(file, plan) }, sources, undefined, ai);
+    return { findings: findings.slice(0, 60), score: score(findings) };
+  } catch (e: any) {
+    return { findings: [{ scene: 1, time: 0, code: "not-checked", severity: "major", evidence: `The automatic check could not run: ${String(e?.message).split("\n")[0].slice(0, 120)}`, confidence: 1 }], score: 0 };
+  }
 }

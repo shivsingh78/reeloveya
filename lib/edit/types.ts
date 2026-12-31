@@ -19,6 +19,8 @@ export interface EditMedia {
 export interface Word { start: number; end: number; word: string; p?: number } // p: how sure the speech model was
 export interface Transcript {
   status: "done" | "unavailable" | "failed" | "no-audio" | "unreliable"; detail: string; model?: string; version?: number; language?: string;
+  vocabulary?: string; // the names the speech model was given to expect
+  fixes?: { heard: string; written: string; at: number }[]; // names respelled the way the person typed them
   segments: { start: number; end: number; text: string; words: Word[] }[];
 }
 export interface MediaAnalysis {
@@ -86,16 +88,24 @@ export interface PlanBody {
   limitations: string[];
   provenance: { references: string[]; analyses: string[] };
 }
+export interface AiReport { calls: number; asked: number; accepted: number; retried: number; failures: string[]; fallback: { scene: number; why: string }[] }
 export interface EditPlan extends PlanBody {
   id: string; version: number; createdAt: string;
   planner: { source: "ollama" | "openai" | "fallback" | "feedback"; model?: string; ms: number; note: string };
+  /** What the model was asked and what it could not do, so a plan never hides that rules stood in for it. */
+  ai?: AiReport;
   parentVersion?: number; changes?: string[]; feedback?: string;
   key?: string; // makes creation idempotent
+}
+/** Something the check of a finished preview measured or found in its plan. */
+export interface Finding {
+  scene: number; time: number; code: string; severity: "blocking" | "major" | "minor";
+  evidence: string; fix?: string; op?: unknown; confidence: number;
 }
 export type EditJobKind = "analyze" | "plan" | "preview" | "revise" | "compose" | "export";
 export interface EditJob {
   id: string; projectId: string; kind: EditJobKind; status: "queued" | "running" | "completed" | "failed" | "cancelled";
   createdAt: string; finishedAt?: string; attempts: number; progress: string; error?: string;
-  planVersion?: number; file?: string; info?: { width: number; height: number; duration: number; sizeBytes: number; hasAudio: boolean; loudness?: number; warnings?: string[]; reusedClips?: number };
+  planVersion?: number; file?: string; info?: { width: number; height: number; duration: number; sizeBytes: number; hasAudio: boolean; loudness?: number; warnings?: string[]; reusedClips?: number; findings?: Finding[]; score?: number };
   key?: string; feedback?: string; baseVersion?: number; ms?: number; estimatedCostUsd?: number;
 }

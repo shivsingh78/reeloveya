@@ -53,6 +53,9 @@ export default function Workspace() {
   const plan = data.plans.find(p => p.version === version);
   const done = (kind: "preview" | "export", v?: number) => data.jobs.find(j => j.kind === kind && j.planVersion === v && j.status === "completed");
   const preview = done("preview", version), exported = done("export", version);
+  const findings = preview?.info?.findings ?? [];
+  const byRules = plan?.ai && (plan.ai.fallback.length > 0 || plan.ai.failures.length > 0);
+  const ruleScene = new Set(plan?.ai?.fallback.map(f => f.scene));
   const fileUrl = (j: EditJob) => `${base}/jobs/${j.id}/file`;
   const latest = version === newest;
   const approved = data.project.approval?.version;
@@ -145,6 +148,17 @@ export default function Workspace() {
       )}
       {flow.status !== "paused" && flow.error && <div className="mb-3"><Alert>{flow.error}</Alert></div>}
 
+      {plan && byRules && (
+        <section role="alert" className="card mb-4 space-y-2 border-amber-300/60 text-sm">
+          <h2 className="font-medium text-amber-300">{plan.ai!.accepted ? `${plan.ai!.fallback.length} of ${plan.ai!.asked} scenes were chosen by rules, not the AI model` : "The AI model did not make this version. Rules did."}</h2>
+          {plan.ai!.failures.map(f => <p key={f} className="break-words">{f}</p>)}
+          {plan.ai!.fallback.length > 0 && <details><summary className="cursor-pointer">Which scenes, and why</summary><ul className="mt-1 space-y-0.5 text-mute">{plan.ai!.fallback.map(f => <li key={f.scene}>Scene {f.scene}: {f.why}</li>)}</ul></details>}
+          <button className="btn" disabled={!canChange} onClick={() => workflow(rough ? { action: "start" } : { action: "recompose", version: newest })}>Ask the AI model again</button>
+          {!rough && <p className="text-xs text-mute">This makes every scene again from the approved rough cut. Changes you made since then stay in the earlier version, under History.</p>}
+        </section>
+      )}
+      {!plan && !data.capabilities.transcription.available && raw.length > 0 && <div className="mb-3"><Alert>No captions are possible yet. {data.capabilities.transcription.detail}</Alert></div>}
+
       {!plan && (
         <div className="grid gap-4 lg:grid-cols-2">
           {footage}
@@ -190,6 +204,18 @@ export default function Workspace() {
                 );
               })}
             </div>
+            {preview?.info?.score !== undefined && (
+              <details className="rounded-lg border border-line p-3 text-sm" open={findings.some(f => f.severity !== "minor")}>
+                <summary className="cursor-pointer font-medium">Automatic review: {findings.length ? `${findings.length} thing${findings.length > 1 ? "s" : ""} to check` : "nothing found"} <span className="font-normal text-mute">(score {preview.info.score} of 100)</span></summary>
+                <ul className="mt-2 space-y-1">
+                  {findings.map((f, i) => <li key={i}>
+                    <button className="tabular-nums underline" onClick={() => { if (player.current) player.current.currentTime = f.time; }}>{secs(f.time)}</button> <span className={f.severity === "minor" ? "text-mute" : "text-amber-300"}>{f.severity}</span> Scene {f.scene}: {f.evidence}{f.fix ? `. Suggested: ${f.fix}` : ""}
+                  </li>)}
+                </ul>
+                {findings.some(f => f.op) && <button className="btn mt-2" disabled={!canChange} onClick={() => change("apply suggested fixes")}>Apply the suggested fixes</button>}
+                <p className="mt-2 text-xs text-mute">These are measurements and rules. Nothing here judges taste, caption spelling or whether a graphic fits the meaning.</p>
+              </details>
+            )}
             {!preview && !working && <button className="btn" disabled={pending} onClick={() => act(() => api(`${base}/previews`, { method: "POST", body: { planVersion: version } }))}>Render this preview</button>}
 
             <div>
@@ -290,7 +316,7 @@ export default function Workspace() {
                   <span className="block">{c.scene?.template ?? "talk"}, {c.scene?.layout === "split" ? "split screen" : c.scene?.layout === "card" ? "graphic only" : "speaker full screen"}{c.scene?.title ? `: ${c.scene.title}` : ""}</span>
                 </button>
                 <p className="break-words text-mute">{c.captions.map(q => q.text).join(" ")}</p>
-                <p className="text-xs text-mute">{c.scene?.reason}{c.scene?.assets?.length ? `. Pictures: ${c.scene.assets.map(assetName).join(", ")}` : ""}{c.tail ? `. End card: ${plan.cta?.title}` : ""}</p>
+                <p className="text-xs text-mute">{ruleScene.has(Number(num(c))) && <span className="text-amber-300">Chosen by rules. </span>}{c.scene?.reason}{c.scene?.assets?.length ? `. Pictures: ${c.scene.assets.map(assetName).join(", ")}` : ""}{c.tail ? `. End card: ${plan.cta?.title}` : ""}</p>
                 {selected === c.id && (
                   <form className="flex gap-2" onSubmit={submit(() => change(`scene ${num(c)}: ${sceneNote}`))}>
                     <input className="field" aria-label={`Change scene ${num(c)}`} maxLength={500} placeholder="keep speaker full screen" value={sceneNote} onChange={e => setSceneNote(e.target.value)} />
@@ -338,6 +364,7 @@ export default function Workspace() {
               <p className="break-words font-medium">{m.name}{m.role === "reference" && " (reference)"}</p>
               <p className={a.transcript.status === "unreliable" ? "text-amber-300" : "text-mute"}>{a.scenes.length} scene changes, {a.silences.length} silent stretches{a.subject ? ", face found" : ""}. Transcript: {a.transcript.detail}</p>
               <div className="my-2 flex gap-2 overflow-x-auto">{a.frames.map((f, i) => <img key={i} className="h-24 rounded border border-line" alt={`Frame of ${m.name} at ${secs(f.t)}`} src={`${base}/media/${m.id}?frame=${i}`} />)}</div>
+              {!!a.transcript.fixes?.length && <details className="text-xs text-mute"><summary className="cursor-pointer">{a.transcript.fixes.length} words were respelled</summary><ul>{a.transcript.fixes.map((f, i) => <li key={i}>{secs(f.at)}: heard “{f.heard}”, written “{f.written}”</li>)}</ul></details>}
               {a.transcript.segments.map(s => <p key={s.start}><span className="tabular-nums text-mute">{secs(s.start)}</span> {s.text}</p>)}
             </div>
           );

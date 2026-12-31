@@ -138,7 +138,7 @@ async function renderClip(c: Clip, m: EditMedia, size: Size, fadeOut: number, pl
 export function clipKey(c: Clip, source: EditMedia, size: Size, fadeOut: number, plan: EditPlan, broll?: EditMedia, assets: EditMedia[] = []) {
   const { id: _id, transition, ...rest } = c;
   const clip = plan.captions.enabled ? rest : { ...rest, captions: [] }; // words that are not drawn do not change the picture
-  return createHash("sha1").update(JSON.stringify([4, plan.stage ?? "", plan.cta ?? "", assets.map(a => a.sha256), source.sha256, clip, transition.type === "fade" ? transition.duration : 0, fadeOut, size, plan.color ?? "none", plan.captions, plan.brand ?? "", broll?.sha256 ?? ""])).digest("hex");
+  return createHash("sha1").update(JSON.stringify([5, plan.stage ?? "", plan.cta ?? "", assets.map(a => a.sha256), source.sha256, clip, transition.type === "fade" ? transition.duration : 0, fadeOut, size, plan.color ?? "none", plan.captions, plan.brand ?? "", broll?.sha256 ?? ""])).digest("hex");
 }
 
 const CACHE_BYTES = 2 * 1024 ** 3;
@@ -149,23 +149,51 @@ function prune(dir: string) {
   for (const f of files) if ((total += f.size) > CACHE_BYTES) rmSync(f.file, { force: true });
 }
 
-/** Joins the prepared clips. Video and audio are always shortened together, so they stay in step. */
-export function joinFilter(clips: Clip[]): string {
-  const norm = clips.map((_, i) => `[${i}:v]setpts=PTS-STARTPTS,fps=${FPS},setsar=1,settb=1/${FPS}[v${i}];[${i}:a]asetpts=PTS-STARTPTS[a${i}]`);
+/** Joins the prepared clips. Video and audio are always shortened together, so they stay in step. One of the two can be
+ *  left out: each clip's sound and picture are the same length, so joining them apart gives the same timing. */
+export function joinFilter(clips: Clip[], only?: "video" | "audio"): string {
+  const V = only !== "audio", A = only !== "video";
+  const pads = (...p: (string | false)[]) => p.filter(Boolean).join("");
+  const norm = clips.map((_, i) => [V && `[${i}:v]setpts=PTS-STARTPTS,fps=${FPS},setsar=1,settb=1/${FPS}[v${i}]`, A && `[${i}:a]asetpts=PTS-STARTPTS[a${i}]`].filter(Boolean).join(";"));
   let v = "v0", a = "a0", length = frameCount(clips[0]) / FPS;
   const steps: string[] = [];
   for (let i = 1; i < clips.length; i++) {
     const t = clips[i].transition, seconds = frameCount(clips[i]) / FPS;
     if (t.type === "crossfade") {
-      steps.push(`[${v}][v${i}]xfade=transition=fade:duration=${t.duration}:offset=${(length - t.duration).toFixed(6)},settb=1/${FPS}[x${i}]`, `[${a}][a${i}]acrossfade=d=${t.duration}[y${i}]`);
+      if (V) steps.push(`[${v}][v${i}]xfade=transition=fade:duration=${t.duration}:offset=${(length - t.duration).toFixed(6)},settb=1/${FPS}[x${i}]`);
+      if (A) steps.push(`[${a}][a${i}]acrossfade=d=${t.duration}[y${i}]`);
       length += seconds - t.duration;
     } else {
-      steps.push(`[${v}][${a}][v${i}][a${i}]concat=n=2:v=1:a=1[c${i}][y${i}]`, `[c${i}]fps=${FPS},setsar=1,settb=1/${FPS}[x${i}]`);
+      steps.push(`${pads(V && `[${v}]`, A && `[${a}]`, V && `[v${i}]`, A && `[a${i}]`)}concat=n=2:v=${V ? 1 : 0}:a=${A ? 1 : 0}${pads(V && `[c${i}]`, A && `[y${i}]`)}`);
+      if (V) steps.push(`[c${i}]fps=${FPS},setsar=1,settb=1/${FPS}[x${i}]`);
       length += seconds;
     }
     v = `x${i}`; a = `y${i}`;
   }
-  return [...norm, ...steps, `[${v}]fps=${FPS},format=yuv420p[vout]`, `[${a}]anull[aout]`].join(";");
+  return [...norm, ...steps, ...(V ? [`[${v}]fps=${FPS},format=yuv420p[vout]`] : []), ...(A ? [`[${a}]anull[aout]`] : [])].join(";");
+}
+
+export const LOUDNESS = -14;
+/** Integrated loudness of a file's sound, or NaN when there is nothing to measure. */
+export async function loudnessOf(file: string): Promise<number> {
+  const { stderr } = await run(ffmpegPath(), ["-hide_banner", "-nostats", "-i", file, "-vn", "-af", "ebur128=framelog=quiet", "-f", "null", "-"], { timeout: config().render.timeoutSec * 1000, maxBuffer: 20 * 1024 * 1024 });
+  return Number([...String(stderr).matchAll(/\bI:\s+(-?[\d.]+) LUFS/g)].at(-1)?.[1] ?? NaN);
+}
+
+/** One pass of loudnorm lands about 1 LU low on short speech, so its result is measured and the rest is made up with
+ *  a plain gain under a peak limiter. */
+async function levelled(parts: string[], clips: Clip[], work: string): Promise<string> {
+  // loudnorm gives shifted times after a crossfade, and trimming by those would cut the end of the speech.
+  const length = planDuration(clips).toFixed(6), first = path.join(work, "level0.wav");
+  await ffmpeg([...parts.flatMap(p => ["-i", p]), "-filter_complex", `${joinFilter(clips, "audio")};[aout]highpass=f=70,loudnorm=I=${LOUDNESS}:TP=-1.5:LRA=11,aresample=48000,asetpts=N/SR/TB,apad,atrim=duration=${length}[level]`, "-map", "[level]", "-c:a", "pcm_s24le", first]);
+  let file = first, gain = 0, now = await loudnessOf(first);
+  for (let i = 1; i <= 3 && Number.isFinite(now) && now > -40 && Math.abs(now - LOUDNESS) > 0.2; i++) {
+    gain = Math.max(-6, Math.min(6, gain + LOUDNESS - now));
+    file = path.join(work, `level${i}.wav`);
+    await ffmpeg(["-i", first, "-af", `volume=${gain.toFixed(2)}dB,alimiter=limit=0.79:attack=5:release=60:level=disabled:latency=1`, "-c:a", "pcm_s24le", file]);
+    now = await loudnessOf(file);
+  }
+  return file;
 }
 
 export type Profile = "preview" | "export";
@@ -240,8 +268,8 @@ export async function renderPlan(plan: EditPlan, media: EditMedia[], jobId: stri
     const parts = jobsFor.map(j => j.file);
     await progress(profile === "export" ? "Joining and encoding the final video" : "Joining and encoding the preview");
     const tmp = path.join(work, "output.mp4");
-    const level = plan.audio.normalize ? `[aout]highpass=f=70,loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,atrim=duration=${planDuration(plan.clips).toFixed(6)}[level]` : "[aout]anull[level]";
-    await ffmpeg([...parts.flatMap(p => ["-i", p]), "-filter_complex", `${joinFilter(plan.clips)};${level}`, "-map", "[vout]", "-map", "[level]",
+    const sound = plan.audio.normalize ? await levelled(parts, plan.clips, work) : undefined;
+    await ffmpeg([...parts.flatMap(p => ["-i", p]), ...(sound ? ["-i", sound] : []), "-filter_complex", joinFilter(plan.clips, sound ? "video" : undefined), "-map", "[vout]", "-map", sound ? `${parts.length}:a` : "[aout]",
       ...pre(), "-preset", profile === "export" ? "medium" : "veryfast", "-crf", profile === "export" ? "18" : "27", "-g", String(FPS),
       "-c:a", "aac", "-b:a", profile === "export" ? "192k" : "128k", "-movflags", "+faststart", tmp]);
 

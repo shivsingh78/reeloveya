@@ -9,6 +9,7 @@ import { AppError, newId, now, repo } from "../store.ts";
 import { detectFades, detectQuality, detectScenes, detectSilences, extractFrame, silenceThreshold } from "./media.ts";
 import { findSubject } from "./subject.ts";
 import { runAgent } from "./agent.ts";
+import { review } from "./critic.ts";
 import { makePlan, planBody, validatePlan } from "./plan.ts";
 import { planDuration } from "./timeline.ts";
 import { applyOps, parseFeedback, type Op } from "./revise.ts";
@@ -17,9 +18,9 @@ import { addPlan, latestVersion, planAt, requireApproval } from "./versions.ts";
 import { fromAnalysis } from "./references.ts";
 import { mediaPath, projectDir, renderPlan } from "./render.ts";
 import { owned } from "./service.ts";
-import { reliability, TRANSCRIBER, transcribe, transcriptionProblem } from "./transcribe.ts";
+import { ENGLISH_ONLY, reliability, TRANSCRIBER, transcribe, transcriptionProblem, vocabularyFor } from "./transcribe.ts";
 import type { Database } from "../types.ts";
-import type { EditJob, EditJobKind, EditMedia, MediaAnalysis } from "./types.ts";
+import type { AiReport, EditJob, EditJobKind, EditMedia, EditPlan, MediaAnalysis, PlanBody } from "./types.ts";
 
 const MAX_ATTEMPTS = 2, QUEUE = "edit";
 const active = (j: EditJob) => j.status === "queued" || j.status === "running";
@@ -37,6 +38,10 @@ export async function startJob(who: Principal, projectId: string, kind: EditJobK
     if (keyed) return keyed;
     const raw = db.editMedia.filter(m => m.projectId === projectId && m.role === "raw");
     if (!raw.length) throw new AppError("Upload raw footage first", 409);
+    if (kind === "analyze") {
+      const problem = transcriptionProblem(db.editProjects.find(p => p.id === projectId)!.language);
+      if (problem.startsWith(ENGLISH_ONLY)) throw new AppError(`${problem}. Nothing was analysed.`, 409);
+    }
     if (kind === "plan" && raw.some(m => !db.editAnalyses.some(a => a.mediaId === m.id))) throw new AppError("Analyse the footage first", 409);
     const needsPlan = kind === "preview" || kind === "export" || kind === "revise" || kind === "compose";
     if (needsPlan) planAt(db, projectId, planVersion!);
@@ -104,7 +109,7 @@ const patch = (id: string, p: Partial<EditJob>) => repo.update(db => {
   if (j) Object.assign(j, p);
 });
 
-async function analyzeMedia(m: EditMedia, note: (t: string) => Promise<unknown>, language = ""): Promise<MediaAnalysis> {
+async function analyzeMedia(m: EditMedia, note: (t: string) => Promise<unknown>, hearing: Hearing): Promise<MediaAnalysis> {
   const file = mediaPath(m), frames = path.join(projectDir(m.projectId), "frames"), work = path.join(projectDir(m.projectId), "work", `analysis-${m.id}`);
   for (const d of [frames, work]) mkdirSync(d, { recursive: true });
   try {
@@ -129,28 +134,34 @@ async function analyzeMedia(m: EditMedia, note: (t: string) => Promise<unknown>,
     }
     const found = m.role === "raw" ? await findSubject(file, m.probe.duration, work) : {};
     await note(`Transcribing ${m.name}`);
-    const transcript = await speech(m, silences, work, language);
+    const transcript = await speech(m, silences, work, hearing);
     return { id: m.id, projectId: m.projectId, mediaId: m.id, sha256: m.sha256, createdAt: now(), scenes, silences, pauses, quality, fades, frames: shots, transcript, visual: "unavailable", ...found };
   } finally { rmSync(work, { recursive: true, force: true }); }
 }
 
-const speech = async (m: EditMedia, silences: [number, number][], work: string, language = "") => m.probe.hasAudio
-  ? reliability(await transcribe(mediaPath(m), work, language), silences, m.probe.duration) : { status: "no-audio" as const, detail: "The file has no audio track", segments: [] };
+/** What a transcript depends on besides the recording. */
+interface Hearing { language: string; names: string[] }
+const speech = async (m: EditMedia, silences: [number, number][], work: string, { language, names }: Hearing) => m.probe.hasAudio
+  ? reliability(await transcribe(mediaPath(m), work, language, names), silences, m.probe.duration) : { status: "no-audio" as const, detail: "The file has no audio track", segments: [] };
 
-// A different spoken language or speech model means the words are heard again; corrections live in the plans.
-const speechStale = (a: MediaAnalysis, language = "") => !transcriptionProblem() && (a.transcript.status === "unavailable" || a.transcript.status === "failed"
-  || (a.transcript.status !== "no-audio" && ((a.transcript.language ?? "") !== language || (!!a.transcript.model && a.transcript.model !== config().edit.transcribeModel)))
-  || (a.transcript.status === "unreliable" && (a.transcript.model !== config().edit.transcribeModel || a.transcript.version !== TRANSCRIBER)));
+// Another spoken language, speech model, decoding method or set of names means the words are heard again; corrections
+// live in the plans. There is no default: comparing with an unstated language once let a wrong transcript be reused.
+export function speechStale(a: MediaAnalysis, { language, names }: Hearing): boolean {
+  const t = a.transcript;
+  if (transcriptionProblem(language) || t.status === "no-audio") return false;
+  return t.status === "unavailable" || t.status === "failed" || (t.language ?? "") !== language || (t.vocabulary ?? "") !== names.join(", ")
+    || (!!t.model && t.model !== config().edit.transcribeModel) || t.version !== TRANSCRIBER;
+}
 const faceStale = (a: MediaAnalysis) => !!config().edit.transcribePython && /^Face detection failed|^OpenCV/.test(a.subjectNote ?? "");
 
 /** Repeats only the stages that failed; scenes, silences and quality are kept. */
-async function refresh(m: EditMedia, a: MediaAnalysis, note: (t: string) => Promise<unknown>, language = ""): Promise<MediaAnalysis> {
+async function refresh(m: EditMedia, a: MediaAnalysis, note: (t: string) => Promise<unknown>, hearing: Hearing): Promise<MediaAnalysis> {
   const work = path.join(projectDir(m.projectId), "work", `analysis-${m.id}`);
   mkdirSync(work, { recursive: true });
   try {
     const next = { ...a };
     if (faceStale(a)) { delete next.subjectNote; Object.assign(next, await findSubject(mediaPath(m), m.probe.duration, work)); }
-    if (speechStale(a, language)) { await note(`Transcribing ${m.name}`); next.transcript = await speech(m, a.silences, work, language); }
+    if (speechStale(a, hearing)) { await note(`Transcribing ${m.name}`); next.transcript = await speech(m, a.silences, work, hearing); }
     return next;
   } finally { rmSync(work, { recursive: true, force: true }); }
 }
@@ -160,21 +171,29 @@ async function runAnalysis(job: EditJob, note: (t: string) => Promise<unknown>) 
   const db = await repo.read();
   const project = db.editProjects.find(p => p.id === job.projectId)!;
   const mine = new Set(db.editProjects.filter(p => p.ownerId === project.ownerId).map(p => p.id));
+  const hearing: Hearing = { language: project.language ?? "", names: vocabularyFor(project) };
   // B-roll is only shown, never cut up or transcribed, so it needs no analysis.
   for (const m of db.editMedia.filter(x => x.projectId === job.projectId && x.role !== "broll")) {
     let result = db.editAnalyses.find(a => a.mediaId === m.id);
-    if (!result || speechStale(result, project.language ?? "") || faceStale(result)) {
-      const twin = db.editAnalyses.find(a => a.mediaId !== m.id && a.sha256 === m.sha256 && mine.has(a.projectId) && !speechStale(a) && !faceStale(a));
+    const usable = (a?: MediaAnalysis): a is MediaAnalysis => !!a && !speechStale(a, hearing) && !faceStale(a);
+    if (!usable(result)) {
+      // The same bytes in another of this person's projects need not be measured again. Its words are reused only if
+      // they were heard for the same language and names; otherwise the picture is kept and the words are heard again.
+      const twins = db.editAnalyses.filter(a => a.mediaId !== m.id && a.sha256 === m.sha256 && mine.has(a.projectId) && db.editMedia.find(x => x.id === a.mediaId)?.role === m.role);
+      const twin = twins.find(usable) ?? (!result || speechStale(result, hearing) ? twins.find(a => !speechStale(a, hearing)) : undefined) ?? (result ? undefined : twins[0]);
       if (twin) {
         mkdirSync(path.join(projectDir(m.projectId), "frames"), { recursive: true });
-        const frames = twin.frames.map((f, i) => {
-          const file = `${m.id}-${i}.jpg`;
-          copyFileSync(path.join(projectDir(twin.projectId), "frames", f.file), path.join(projectDir(m.projectId), "frames", file));
-          return { t: f.t, file };
+        const frames = twin.frames.flatMap((f, i) => {
+          const from = path.join(projectDir(twin.projectId), "frames", f.file), file = `${m.id}-${i}.jpg`;
+          if (!existsSync(from)) return [];
+          copyFileSync(from, path.join(projectDir(m.projectId), "frames", file));
+          return [{ t: f.t, file }];
         });
         result = { ...twin, id: m.id, projectId: m.projectId, mediaId: m.id, frames };
-      } else result = result ? await refresh(m, result, note, project.language ?? "") : await analyzeMedia(m, note, project.language ?? "");
+      }
     }
+    if (!result) result = await analyzeMedia(m, note, hearing);
+    else if (!usable(result)) result = await refresh(m, result, note, hearing);
     const analysis = result;
     await repo.update(d => {
       d.editAnalyses = [...d.editAnalyses.filter(a => a.mediaId !== m.id), analysis];
@@ -189,10 +208,10 @@ async function runPlan(job: EditJob, note: (t: string) => Promise<unknown>) {
   const project = db.editProjects.find(p => p.id === job.projectId)!;
   const sources = sourcesOf(db, job.projectId);
   await note(aiChoice() === "ollama" ? "Asking the local model for edit choices" : "Building a rule-based plan");
-  const { planner, ...body } = await makePlan({ projectId: job.projectId, aspect: project.aspect, sources, refs: db.editReferences.filter(r => r.projectId === job.projectId), brief: project, broll: db.editMedia.filter(m => m.projectId === job.projectId && m.role === "broll") });
+  const { planner, ai, ...body } = await makePlan({ projectId: job.projectId, aspect: project.aspect, sources, refs: db.editReferences.filter(r => r.projectId === job.projectId), brief: project, broll: db.editMedia.filter(m => m.projectId === job.projectId && m.role === "broll") });
   // The rough cut is judged on its cuts and framing alone. Graphics and captions come after it is approved.
   const rough = { ...body, stage: "rough" as const, captions: { ...body.captions, enabled: false }, clips: body.clips.map(c => ({ ...c, zoom: "none" as const, callout: undefined, broll: undefined })) };
-  return repo.update(d => addPlan(d, job.projectId, rough, { planner, key: `plan:${job.id}` }).version); // earlier versions are never changed
+  return repo.update(d => addPlan(d, job.projectId, rough, { planner, ai, key: `plan:${job.id}` }).version); // earlier versions are never changed
 }
 
 async function runCompose(job: EditJob, note: (t: string) => Promise<unknown>) {
@@ -201,7 +220,7 @@ async function runCompose(job: EditJob, note: (t: string) => Promise<unknown>) {
   const assets = db.editMedia.filter(m => m.projectId === job.projectId && m.role === "broll");
   const made = await storyboard(planBody(planAt(db, job.projectId, job.planVersion!)), sourcesOf(db, job.projectId), { brief: project, assets }, note);
   const body = validatePlan(made.body, job.projectId, db.editMedia);
-  return repo.update(d => addPlan(d, job.projectId, body, { planner: made.planner, parentVersion: job.planVersion, changes: [`Composed ${body.clips.length} scenes from the approved rough cut`], key: `compose:${job.id}` }).version);
+  return repo.update(d => addPlan(d, job.projectId, body, { planner: made.planner, ai: made.ai, parentVersion: job.planVersion, changes: [`Composed ${body.clips.length} scenes from the approved rough cut`], key: `compose:${job.id}` }).version);
 }
 
 const sourcesOf = (db: Database, projectId: string) => db.editMedia.filter(m => m.projectId === projectId && m.role === "raw")
@@ -216,7 +235,10 @@ async function runRevision(job: EditJob, note: (t: string) => Promise<unknown>) 
   await note("Reading the feedback");
   // Corrected transcript lines arrive as data from the transcript editor, not as a sentence to interpret.
   const corrected = job.feedback!.startsWith("lines:");
-  const { ops, unread } = corrected ? { ops: [{ op: "lines", lines: JSON.parse(job.feedback!.slice(6)) } as Op], unread: [] as string[] } : parseFeedback(job.feedback!, planDuration(base.clips));
+  // The review's own suggestions for this version, applied together because the person asked for it.
+  const suggested = job.feedback === SAFE_FIXES ? db.editJobs.findLast(j => j.projectId === job.projectId && j.kind === "preview" && j.planVersion === base.version && j.info?.findings)?.info!.findings!.filter(f => f.op).map(f => f.op as Op) ?? [] : undefined;
+  if (suggested && !suggested.length) throw new AppError("The review has no fix to apply to this version.", 422);
+  const { ops, unread } = suggested ? { ops: [...new Map(suggested.map(o => [JSON.stringify(o), o])).values()], unread: [] as string[] } : corrected ? { ops: [{ op: "lines", lines: JSON.parse(job.feedback!.slice(6)) } as Op], unread: [] as string[] } : parseFeedback(job.feedback!, planDuration(base.clips));
   // Common requests are read by rules, at once. The agent is for everything else.
   const useAgent = unread.length > 0 && !directorProblem();
   if (!ops.length && !useAgent) throw new AppError(`Nothing was changed: "${unread.join("; ").slice(0, 200)}" was not understood. Try wording such as "remove clip 2", "captions bigger", "no zoom" or "make it 30 seconds".`, 422);
@@ -243,10 +265,19 @@ async function runRevision(job: EditJob, note: (t: string) => Promise<unknown>) 
   } else changes.push(...unread.map(u => `Not understood, so not changed: "${u.slice(0, 80)}"`));
   return repo.update(d => {
     if (latestVersion(d, job.projectId) !== base.version && !revert) throw new AppError("A newer version was made meanwhile. Give the feedback again.", 409);
-    return addPlan(d, job.projectId, body, { planner: { source: "feedback", model, ms: Date.now() - started, note: note_ }, parentVersion: from.version, changes, feedback: job.feedback!.startsWith("lines:") ? "Transcript corrected" : job.feedback, key: `revise:${job.id}` }).version;
+    return addPlan(d, job.projectId, body, { ai: carried(from, body), planner: { source: "feedback", model, ms: Date.now() - started, note: note_ }, parentVersion: from.version, changes, feedback: job.feedback!.startsWith("lines:") ? "Transcript corrected" : job.feedback, key: `revise:${job.id}` }).version;
   });
 }
 
+/** Feedback that means: apply what the review of this version suggested. */
+export const SAFE_FIXES = "apply suggested fixes";
+/** What the model did stays with later versions: a small change must not hide that rules made the rest. A scene a person
+ *  has since changed is theirs, not the rules'. */
+export function carried(from: EditPlan, body: PlanBody): AiReport | undefined {
+  if (!from.ai || from.stage !== body.stage) return undefined;
+  const scene = (clips: PlanBody["clips"], n: number) => JSON.stringify(clips.find(c => c.id === `c${n}`)?.scene ?? null);
+  return { ...from.ai, fallback: from.ai.fallback.filter(f => scene(body.clips, f.scene) !== "null" && scene(body.clips, f.scene) === scene(from.clips, f.scene)) };
+}
 class Cancelled extends Error {}
 type Listener = (projectId: string) => unknown;
 const hooks = globalThis as unknown as { rvJobListener?: Listener };
@@ -277,7 +308,10 @@ async function execute(id: string) {
       if (job.kind === "export") requireApproval(db, job.projectId, job.planVersion!);
       if (aiChoice() === "ollama") await unloadOllama();
       const plan = planAt(db, job.projectId, job.planVersion!);
-      done = await renderPlan(plan, db.editMedia.filter(m => m.projectId === job.projectId), id, job.kind as "preview" | "export", note);
+      const made = await renderPlan(plan, db.editMedia.filter(m => m.projectId === job.projectId), id, job.kind as "preview" | "export", note);
+      await note("Reviewing the finished video");
+      const { findings, score } = await review(output({ ...job, file: made.file }), planBody(plan), sourcesOf(db, job.projectId), plan.ai);
+      done = { ...made, info: { ...made.info, findings, score } };
     }
     // Local tools only: there is no provider charge to record.
     if (aiChoice() === "ollama" && job.kind === "compose") await unloadOllama();

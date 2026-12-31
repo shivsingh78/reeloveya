@@ -2,9 +2,11 @@
  *  trusted as markup, timing or fact: figures and claims must have been said, and times come from the words. */
 import { z } from "zod";
 import { bare, namedPictures, sceneFor, wordsOf, type Context } from "./director.ts";
-import { TEMPLATES, type Clip, type EditMedia, type SceneSpec } from "./types.ts";
+import { contentWords, figures, sameWord } from "./sound.ts";
+import { TEMPLATES, type Clip, type EditMedia, type SceneSpec, type Word } from "./types.ts";
 
 export const BATCH = 5;
+export const CHOSEN = "Chosen by the model from what is said";
 // A photograph never stands in for a screen or a chat: those take a screenshot the person uploads to that beat.
 const PICTURED = ["product", "checklist", "broll"];
 
@@ -21,66 +23,96 @@ export const beatChoice = z.object({
 export const storyboardSchema = z.object({ beats: z.array(beatChoice).max(BATCH) });
 export type BeatChoice = z.infer<typeof beatChoice>;
 
-/** What the model is shown: the words of each beat and the names of the uploaded pictures. Nothing else. */
-export function request(beats: Clip[], from: number, all: Clip[], ctx: Context, previous: string[]) {
+/** What the model is shown: the brief, the words and the names of the uploaded pictures. Nothing else.
+ *  `notes` says what was wrong with an earlier answer, for the beats being asked again. */
+export function request(numbers: number[], all: Clip[], ctx: Context, previous: string[], notes: Map<number, string> = new Map()) {
+  const speech = (i: number) => all[i]?.captions.map(q => q.text).join(" ") ?? "";
   return {
-    about: ctx.brief?.context?.slice(0, 300) || undefined, brand: ctx.brief?.brand,
-    wholeVideo: all.flatMap(c => c.captions.map(q => q.text)).join(" ").slice(0, 1200),
+    about: ctx.brief?.context?.slice(0, 400) || undefined, instructions: ctx.brief?.instructions?.slice(0, 400) || undefined, brand: ctx.brief?.brand,
+    wholeVideo: all.map((_, i) => speech(i)).join(" ").slice(0, 1200),
     pictures: ctx.assets.filter(a => !a.probe.duration).map(a => a.name).slice(0, 20),
     scenesSoFar: previous.slice(-3),
-    beats: beats.slice(from, from + BATCH).map((c, i) => ({ n: from + i + 1, seconds: Math.round((c.end - c.start) * 10) / 10, speech: c.captions.map(q => q.text).join(" ").slice(0, 160) })),
+    beats: numbers.map(i => ({ n: i + 1, seconds: Math.round((all[i].end - all[i].start) * 10) / 10, speech: speech(i).slice(0, 160), ...(notes.has(i) ? { problem: notes.get(i) } : {}) })),
   };
 }
 
-const CLAIMS = /\b(free|guarantee[ds]?|best|cheapest|no\.?\s?1|number one|discount|offer|sale|off|profit|save[ds]?|bonus|limited)\b|[%₹$]/gi;
-/** Null when the text states something the speaker did not. */
+const CLAIMS = /\b(free|muft|guarantee[ds]?|best|cheapest|sasta|no\.?\s?1|number one|discount|offer|sale|off|profit|save[ds]?|bonus|limited)\b|[%₹$]/gi;
+const tokens = (s: string) => s.split(/\s+/).filter(Boolean);
+/** Null when the text states something the speaker did not. A word counts as said in either script. */
 export function grounded(text: string, said: string): string | null {
   const clean = text.replace(/[<>{}`]/g, "").replace(/\s+/g, " ").trim();
-  const heard = said.toLowerCase(), digits = new Set(heard.replace(/(\d),(?=\d)/g, "$1").match(/\d+/g) ?? []);
+  const heard = said.toLowerCase(), words = tokens(said);
+  const digits = new Set([...(heard.replace(/(\d),(?=\d)/g, "$1").match(/\d+/g) ?? []), ...figures(words.map(word => ({ word, start: 0 }))).map(f => String(f.value))]);
   if ((clean.replace(/(\d),(?=\d)/g, "$1").match(/\d+/g) ?? []).some(n => !digits.has(n))) return null;
-  if ((clean.match(CLAIMS) ?? []).some(c => !heard.includes(c.toLowerCase()))) return null;
+  if ((clean.match(CLAIMS) ?? []).some(c => !heard.includes(c.toLowerCase()) && !(/^\p{L}/u.test(c) && words.some(w => sameWord(w, c))))) return null;
   return clean;
 }
 
-export interface Chosen { scene: SceneSpec; key?: string }
+/** True when a word of the text, or a figure in it, is said in these words. */
+export function anchored(text: string, words: Word[], brand = ""): boolean {
+  const values = new Set(figures(words).map(f => f.value));
+  if (figures(tokens(text).map(word => ({ word, start: 0 }))).some(f => values.has(f.value))) return true;
+  return contentWords(text).some(t => words.some(w => sameWord(w.word, t)) || tokens(brand).some(b => sameWord(b, t)));
+}
 
-/** One beat: the model's choice if it holds up, otherwise the plain fallback with the reason it was refused. */
-export function accept(choice: BeatChoice | undefined, beat: Clip, index: number, said: string, ctx: Context, previous: string[]): Chosen {
-  const plain = (why: string): Chosen => { const scene = sceneFor(beat.captions, ctx); return { scene: withNeed({ ...scene, reason: why.slice(0, 120) }, choice, ctx) }; };
+const NEGATIVE = /\b(no|not|never|without|don'?t|nahi|nahin|bina|mat)\b/i;
+const SENTENCE = /\b(hoon|hun|hu|raha|rahi|rahe|karunga|karungi|karenge|i am|i'm|i will|we are|we will)\b/i;
+/** Why a headline may not be shown, or nothing. These are checks of form and of evidence, not of taste. */
+export function titleProblem(title: string, template: SceneSpec["template"], heard: Word[], brand = ""): string | undefined {
+  if (/[^\p{Script=Latin}\p{Script=Common}\p{Script=Inherited}]/u.test(title)) return "The title must be in Roman script";
+  if (tokens(title).length > 7) return "The title is too long: use 2 to 5 words";
+  if (SENTENCE.test(title)) return "The title repeats a spoken sentence: write a short label";
+  if (template === "strike" && NEGATIVE.test(title)) return "A crossed-out title must name the old way itself, without a negative word";
+  if (!anchored(title, heard, brand)) return "The title is not about what is said in this beat";
+}
+
+export interface Chosen { scene: SceneSpec; key?: string; refused?: string }
+
+/** One beat: the model's choice if it holds up, otherwise the plain fallback with the reason it was refused.
+ *  `shown` holds the pictures already used, because a picture is shown once unless a person asks for it again. */
+export function accept(choice: BeatChoice | undefined, beat: Clip, index: number, said: string, ctx: Context, previous: string[], shown: Set<string> = new Set()): Chosen {
+  const free = ctx.assets.filter(a => !shown.has(a.id));
+  const plain = (why: string): Chosen => { const scene = sceneFor(beat.captions, { ...ctx, assets: free }); return { refused: why, scene: withNeed({ ...scene, reason: why.slice(0, 120) }, choice, ctx) }; };
   if (!choice) return plain("The model gave no scene for this beat");
   let { template } = choice;
   if (template === "hook" && index !== 0) template = "talk";
   if (template !== "talk" && template === previous.at(-1)?.split(":")[0] && template !== "channels") return plain("Same graphic as the beat before");
-  const title = grounded(choice.title, said), items = choice.items.map(t => grounded(t, said));
-  if (title === null || items.includes(null)) return plain("Refused: it showed a figure or claim that was not said");
-  const texts = (items as string[]).map(t => t.slice(0, 30)).filter(Boolean);
+  const words = wordsOf(beat.captions), brand = ctx.brief?.brand ?? "";
+  const title = template === "talk" ? "" : grounded(choice.title, said), offered = template === "talk" ? [] : choice.items.map(t => grounded(t, said));
+  if (title === null || offered.includes(null)) return plain("Refused: it showed a figure or claim that was not said");
+  // The opening headline may sum up the whole video; every other title is about its own beat.
+  const problem = title && titleProblem(title, template, template === "hook" ? tokens(said).map(word => ({ word, start: 0, end: 0 })) : words, brand);
+  if (problem) return plain(problem);
+  // An item that is not about this beat, or is in the wrong script, is left out rather than shown.
+  const texts = (offered as string[]).filter(t => t && !/[^\p{Script=Latin}\p{Script=Common}\p{Script=Inherited}]/u.test(t) && (template === "chat" || anchored(t, words, brand)))
+    .map(t => t.slice(0, 30)).filter((t, i, all) => all.findIndex(x => bare(x) === bare(t)) === i);
+  if (template === "chat" && texts.length && !texts.some(t => anchored(t, words, brand))) return plain("The chat is not about what is said in this beat");
 
-  const words = wordsOf(beat.captions);
   // An item lands on the word it names; otherwise the items are spread through the beat.
-  const at = (text: string, i: number) => words.find(w => bare(text).includes(bare(w.word)) && bare(w.word).length > 1)?.start
+  const at = (text: string, i: number) => words.find(w => contentWords(text).some(t => sameWord(w.word, t)) || (bare(w.word).length > 1 && bare(text).includes(bare(w.word))))?.start
     ?? beat.start + 0.2 + ((beat.end - beat.start - 0.6) * i) / Math.max(1, texts.length);
   const timed = texts.map((text, i) => ({ text, at: Math.round(Math.max(beat.start, Math.min(beat.end - 0.05, at(text, i))) * 1000) / 1000 }));
 
-  const named = ctx.assets.filter(a => !a.probe.duration && (a.name === choice.file));
-  const assets = !PICTURED.includes(template) ? [] : named.length ? named.map(a => a.id) : namedPictures(beat.captions, ctx.assets);
+  const named = free.filter(a => !a.probe.duration && a.name === choice.file);
+  const assets = !PICTURED.includes(template) ? [] : named.length ? named.map(a => a.id) : namedPictures(beat.captions, free);
   const scene: SceneSpec = {
     template, layout: ["talk", "hook", "strike", "flow", "channels", "callout", "lowerthird"].includes(template) ? "full"
       // A full-screen graphic hides the speaker, so never to open the video and never twice running.
       : choice.fullScreen && index > 0 && !previous.at(-1)?.endsWith(":card") ? "card" : "split",
     ...(title ? { title: title.slice(0, 60) } : {}), ...(timed.length ? { items: timed } : {}), ...(assets.length ? { assets: assets.slice(0, 9) } : {}),
-    reason: "Chosen by the model from what is said",
+    reason: CHOSEN,
   };
   if (template === "counter") {
-    const number = words.map(w => bare(w.word).replaceAll(",", "")).find(w => /^\d+$/.test(w));
-    if (!number) return plain("A counter needs a figure that is said");
-    scene.value = Number(number);
+    const said = figures(words).map(f => f.value);
+    if (!said.length) return plain("A counter needs a figure that is said");
+    scene.value = Math.max(...said);
   }
   if (["hook", "strike", "wordmark", "callout", "lowerthird"].includes(template) && !scene.title) return plain("That scene needs a headline");
-  const brand = bare(ctx.brief?.brand ?? "");
-  if (template === "wordmark" && !(brand && bare(scene.title!).includes(brand))) return plain("The brand layout is only for the brand's own name");
-  if (["compare", "steps", "window"].includes(template) && (scene.items?.length ?? 0) < 2) return plain("That scene needs at least two things to show");
-  if (["flow", "channels", "checklist", "chat"].includes(template) && !scene.items) return plain("That scene needs words to show");
-  if (template === "broll" && !scene.assets) return plain("No uploaded picture fits this beat");
+  if (template === "wordmark" && !(bare(brand) && bare(scene.title!).includes(bare(brand)))) return plain("The brand layout is only for the brand's own name");
+  if (["compare", "steps", "window"].includes(template) && (scene.items?.length ?? 0) < 2) return plain("That scene needs at least two things to show, each said in this beat");
+  if (["flow", "channels", "checklist", "chat"].includes(template) && !scene.items) return plain("That scene needs words to show, each said in this beat");
+  if (template === "product" && !scene.title && !scene.assets) return plain("A product card needs a title or a picture");
+  if (template === "broll" && !scene.assets) return plain("No unused uploaded picture fits this beat");
   return { scene: withNeed(scene, choice, ctx), key: choice.highlight.trim() || undefined };
 }
 

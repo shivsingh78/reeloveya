@@ -1,6 +1,7 @@
 /** Turns an approved rough cut into scenes. Choices come from the storyboard (a model, see storyboard.ts); what is
  *  here is the mechanics, and a deliberately plain fallback that works on any topic in any language. */
-import { cropFor, FPS } from "./timeline.ts";
+import { cropFor, FPS, MAX_CLIPS } from "./timeline.ts";
+import { cueWords, figures, sameWord } from "./sound.ts";
 import type { Clip, Cue, EditMedia, EditProject, MediaAnalysis, PlanBody, SceneSpec, Word } from "./types.ts";
 
 const round = (n: number) => Math.round(n * 1000) / 1000;
@@ -11,20 +12,21 @@ export function keyword(text: string): string | undefined {
   return text.split(/\s+/).find(w => /\d/.test(w))?.replace(/^[^\p{L}\p{N}₹]+|[^\p{L}\p{M}\p{N}%]+$/gu, "") || undefined;
 }
 
-export const wordsOf = (cues: Cue[]): Word[] => cues.flatMap(q => q.words?.length ? q.words : q.text.split(/\s+/).map(word => ({ word, start: q.start, end: q.end })));
+export const wordsOf = cueWords;
 
 export interface Context { brief?: Pick<EditProject, "context" | "instructions" | "brand">; assets: EditMedia[] }
 
 /** Uploaded pictures whose file name is said in these words. */
 export function namedPictures(cues: Cue[], assets: EditMedia[]): string[] {
-  const said = new Set(wordsOf(cues).map(w => bare(w.word)));
-  return assets.filter(a => !a.probe.duration && a.name.replace(/\.\w+$/, "").toLowerCase().split(/[^\p{L}\p{N}]+/u).some(t => t.length > 2 && said.has(t))).map(a => a.id).slice(0, 9);
+  const said = wordsOf(cues).map(w => w.word);
+  return assets.filter(a => !a.probe.duration && a.name.replace(/\.\w+$/, "").toLowerCase().split(/[^\p{L}\p{N}]+/u).some(t => t.length > 2 && said.some(w => bare(w) === t || sameWord(w, t)))).map(a => a.id).slice(0, 9);
 }
 
 /** The fallback: no vocabulary, so nothing is assumed about the subject. */
 export function sceneFor(cues: Cue[], ctx: Context): SceneSpec {
-  const number = wordsOf(cues).find(w => /^\d[\d,]*$/.test(bare(w.word)) && Number(bare(w.word).replaceAll(",", "")) >= 10);
-  if (number) return { template: "counter", layout: "split", reason: "A figure is said, so it counts up on screen", value: Number(bare(number.word).replaceAll(",", "")), items: [{ text: "", at: number.start }] };
+  // A spelled-out figure counts only when it is a big round one: "two" or "a hundred" is usually just talk.
+  const number = figures(wordsOf(cues)).find(f => f.value >= (f.spelled ? 1000 : 10));
+  if (number) return { template: "counter", layout: "split", reason: "A figure is said, so it counts up on screen", value: Math.min(1_000_000_000, number.value), items: [{ text: "", at: number.at }] };
   const assets = namedPictures(cues, ctx.assets);
   if (assets.length) return { template: "broll", layout: "split", reason: "An uploaded picture's name is said", assets };
   return { template: "talk", layout: "full", reason: "The speaker carries this beat" };
@@ -36,14 +38,14 @@ export function ctaFor(brief?: Context["brief"]): { title: string; subtitle?: st
 }
 
 /** Cuts a clip at caption-line boundaries into beats of about 2 to 5 seconds, on the frame grid so audio stays continuous. */
-export function beats(c: Clip): Clip[] {
+export function beats(c: Clip, coarse = 1): Clip[] {
   if (!c.captions.length || (c.speed ?? 1) !== 1) return [c];
   const marks = [c.start];
   for (let i = 0; i + 1 < c.captions.length; i++) {
     const at = c.start + Math.round(((c.captions[i].end + c.captions[i + 1].start) / 2 - c.start) * FPS) / FPS;
     const length = at - marks.at(-1)!;
     const next = c.captions[i + 1].end - marks.at(-1)!;
-    if (c.end - at >= 1.2 && (length >= 2.6 || (next > 4.5 && length >= 1.2))) marks.push(round(at));
+    if (c.end - at >= 1.2 && (length >= 2.6 * coarse || (next > 4.5 * coarse && length >= 1.2 * coarse))) marks.push(round(at));
   }
   marks.push(c.end);
   return marks.slice(1).map((end, i) => {
@@ -87,7 +89,14 @@ export function trackFor(media: EditMedia, a: MediaAnalysis, c: Clip, aspect: Pl
 
 export type Source = { media: EditMedia; analysis: MediaAnalysis };
 
-export const piecesOf = (rough: PlanBody): Clip[] => rough.clips.flatMap(beats).slice(0, 80);
+/** The beats of a rough cut. A long video gets longer beats: footage the person approved is never left out. */
+export function piecesOf(rough: PlanBody): Clip[] {
+  for (let coarse = 1; coarse < 1000; coarse *= 1.5) {
+    const pieces = rough.clips.flatMap(c => beats(c, coarse));
+    if (pieces.length <= MAX_CLIPS) return pieces;
+  }
+  return rough.clips; // already within the limit: the plan was validated
+}
 
 /** The full edit of an approved rough cut. The cuts and the words stay exactly as approved. `choose` supplies the
  *  scene for each beat; where it has none, the plain fallback is used. */

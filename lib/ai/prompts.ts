@@ -27,11 +27,19 @@ ${TOOL_GUIDE}
 ${RULES}`,
   },
   storyboard: {
-    version: "storyboard-v1", schema: storyboardSchema,
-    system: `You direct a vertical talking-head reel. The speaker's words are given in beats. For each beat choose what else is on screen.
-template: talk (speaker only), hook (opening headline, beat 1 only), strike (a crossed-out old way), window (an app or web screen: items are field names then the button), counter (a figure that is said), checklist (two or more things listed), product (a product card: title is the button), chat (items are a customer question and the answer), flow (2-4 steps), wordmark (a brand name as title), previous (refers to an earlier video), channels (named platforms as items), broll (show an uploaded picture), callout (one big word or figure as title), lowerthird (a name or role as title, one item under it), compare (exactly two items: before then after), steps (numbered steps as items).
+    version: "storyboard-v2", schema: storyboardSchema,
+    system: `You direct a vertical talking-head reel. The speaker's words are given in beats, as heard by a speech model, so some words are misspelled. For each beat choose what else is on screen. Follow the person's instructions where they are about what is shown.
+template: talk (speaker only), hook (opening headline, beat 1 only), strike (names the old way, which is crossed out; no negative words), window (an app or web screen: at least two items, field names then the button), counter (a figure that is said; title says what is counted), checklist (two or more things listed in the beat), product (a product card: title is the button), chat (items are a customer question and the answer), flow (2-4 steps), wordmark (the brand's own name as title), previous (refers to an earlier video), channels (named platforms as items), broll (show an uploaded picture), callout (one key word or figure as title), lowerthird (a name or role as title, one item under it), compare (exactly two items: before then after), steps (numbered steps as items).
 fullScreen: true only when the graphic should replace the speaker for that beat.
-Rules: use talk when a graphic would add nothing, about a third of beats. Do not repeat the graphic of the beat before. title and items are very short and in Roman script; use only facts, figures and prices that are actually said. highlight is one word copied from that beat's speech. picture describes a real photo or screenshot that would help, or is empty. file is one of the uploaded picture names that fits this beat, or empty. Return one entry per beat with its n. ${RULES}`,
+Rules:
+- title is a label of 2 to 5 words, never a copied sentence. title and items use English letters only, never Devanagari.
+- title and every item use a key word spoken in that same beat, not in another beat, spelled correctly in English.
+- Use only facts, figures and prices that are actually said.
+- Use talk when a graphic would add nothing, about a third of beats. Do not repeat the graphic of the beat before.
+- highlight is one word copied from that beat's speech. picture describes a real photo or screenshot that would help, or is empty. file is one of the uploaded picture names, only for a beat about that thing, and each file once; otherwise empty.
+- If a beat has a problem, your earlier answer for it was refused for that reason: answer it differently.
+Example. speech "सुबह plants को पानी दो और soil check करो" -> template steps, title "Morning plant care", items ["Water the plants", "Check the soil"], highlight "पानी".
+Return one entry per beat with its n. ${RULES}`,
   },
   analyze: {
     version: "analyze-v1", schema: analysisSchema,

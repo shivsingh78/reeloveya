@@ -64,7 +64,7 @@ export async function projectDetail(who: Principal, projectId: string) {
   const db = await repo.read();
   const project = owned(db, who, projectId);
   const mine = <T extends { projectId: string }>(list: T[]) => list.filter(x => x.projectId === projectId);
-  const c = config().edit, problem = transcriptionProblem();
+  const c = config().edit, problem = transcriptionProblem(project.language);
   return {
     project,
     media: mine(db.editMedia).map(({ file: _f, ...m }) => m),

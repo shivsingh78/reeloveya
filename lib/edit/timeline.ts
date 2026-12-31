@@ -2,6 +2,8 @@
 import type { Aspect, Clip, Cue, EditMedia, MediaAnalysis } from "./types.ts";
 
 export const FPS = 30;
+/** The most clips one plan may hold. Going over is an error or a coarser division, never dropped footage. */
+export const MAX_CLIPS = 80;
 const round = (n: number) => Math.round(n * 1000) / 1000;
 export const SIZES: Record<Aspect, { width: number; height: number }> = { "9:16": { width: 540, height: 960 }, "1:1": { width: 540, height: 540 }, "16:9": { width: 960, height: 540 } };
 export const frameCount = (c: Clip) => Math.max(1, Math.round(((c.end - c.start) / (c.speed ?? 1) + (c.tail ?? 0)) * FPS));

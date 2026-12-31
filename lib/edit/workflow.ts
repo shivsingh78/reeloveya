@@ -7,7 +7,7 @@ import { checkpointer } from "./checkpoints.ts";
 import { cancelJobs, onJobEnd, reconcileEdits, startJob, type JobInput } from "./jobs.ts";
 import { planBody, validatePlan } from "./plan.ts";
 import { owned } from "./service.ts";
-import { approve, latestVersion, planAt, requireApproval } from "./versions.ts";
+import { approve, latestVersion, planAt, requireApproval, planHash } from "./versions.ts";
 import type { EditJob, EditJobKind } from "./types.ts";
 
 const ATTEMPTS = 2;
@@ -183,6 +183,16 @@ export async function act(who: Principal, projectId: string, input: Action) {
     } else if (action === "retry") {
       if (!waiting?.paused) throw new AppError("Nothing is waiting to be retried", 409);
       await resume(projectId, project!.run!, { action: "retry" });
+    } else if (action === "recompose") {
+      // Asks the model again for the scenes of the approved rough cut this edit came from. The cuts stay as approved.
+      if (busy) throw new AppError("Wait for the current step to finish", 409);
+      const edit = newest ? planAt(db, projectId, newest) : undefined;
+      if (!edit || edit.stage !== "edit" || Number(input.version) !== newest) throw new AppError("That is not the latest edit. Reload and try again.", 409);
+      const from = project!.roughApproval && db.editPlans.find(p => p.projectId === projectId && p.version === project!.roughApproval!.version && p.stage === "rough");
+      if (!from || project!.roughApproval!.planHash !== planHash(from)) throw new AppError("The approved rough cut was not found. Plan again from the footage.", 409);
+      await begin(projectId, who.id, "approval", from.version);
+      const run = (await repo.read()).editProjects.find(p => p.id === projectId)!.run!;
+      await resume(projectId, run, { action: "approve", stage: "rough" });
     } else if (action === "changes" || action === "approve" || action === "transcript") {
       if (busy) throw new AppError("Wait for the current step to finish", 409);
       const version = Number(input.version);
