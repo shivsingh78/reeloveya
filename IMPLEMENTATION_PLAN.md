@@ -1,60 +1,50 @@
 # Implementation plan
 
-Read this first when resuming. It records where work stands, what was decided and what blocks progress.
-Detail of the original eight phases is in `docs/BUILD_PLAN.md`; the order below replaces it.
+**Read this first when resuming.** Then `ARCHITECTURE.md`, `ACCEPTANCE_CRITERIA.md`, `PROGRESS.md`.
 
-## Priorities (owner, 2026-12-31)
+## Current phase
 
-| Priority | Work | Status |
-|---|---|---|
-| P0.1 | Tool-calling editing agent | not started |
-| P0.2 | More video composition operations | not started |
-| P0.3 | Hinglish transcription | partly: benchmark done, language setting added |
-| P0.4 | Contextual storyboard and asset detection | partly: code written, never run with a real model |
-| P0.5 | Inspect and revise rendered previews (quality critic) | not started |
-| P1 | Persistent learning and preference retrieval | not started |
-| P1 | Bulk editing | not started |
-| P2 | Fine-tuning, production scaling | not started |
+Phase 1 of the owner's "complete studio" brief (2026-12-31): stabilise the engine and improve footage understanding.
+Earlier phase lists (`docs/BUILD_PLAN.md`, the eight-phase plan and the P0 list) are folded into this one.
 
-**Gate:** finish P0, show evidence, and wait for the owner's approval before starting P1.
+Ask the owner before: paid calls, downloading models, pushing, deploying, or a change that alters stored projects.
 
-## Acceptance for P0
+## Baseline against the brief (2026-12-31)
 
-- IMG_7417 and two more authorised raw videos go from upload to export **in the browser**.
-- No transcript or scene rule written for a particular video.
-- Exports are 1080×1920, H.264/AAC, with picture and sound in step; rendered frames are inspected.
-- The agent changes a video only through validated tools, and each change is a new version.
-- Every scene states its assets as available, missing, generatable or optional.
-- A planted rendering defect is found and fixed; approved scenes are untouched.
-- Remaining manual corrections are reported.
+| Area | State |
+|---|---|
+| Footage editing: upload, transcript, rough cut, approval, composed edit, export | Working. Full run proven only with a hand-corrected transcript |
+| Video creation from a prompt | Missing from the editor. The older Studio makes simple scripted videos separately |
+| Desktop editing workspace, multi-track manual timeline, undo/redo | Missing. There is a clip strip and a storyboard list |
+| Central project model | Partial: one video track |
+| Provider abstraction | Partial: text only (Ollama, OpenAI). No registry, vision, image or video generation |
+| Editing agent and tools | New. Proven only with a stand-in model |
+| Storyboard | Partial: model choice and asset needs written; no per-beat approve/reject, no asset upload per beat |
+| Composition | 17 scene types in fixed layouts. No keyframes, charts, mixing, music |
+| Quality critic | Written (`critic.ts`), not connected |
+| Learning memory, bulk editing, production hardening | Missing |
 
-## Decisions
-
-- Keep the existing stack: Next.js, LangGraph, pg-boss, FFmpeg, HyperFrames, faster-whisper. No new frameworks.
-- The model never writes markup, commands or timings. It names operations; code validates and applies them.
-- Local models by default. A paid provider edits only with `EDIT_ALLOW_PAID_AI=true`.
-- Speech: `large-v3-turbo` with the language fixed. On `IMG_7417` it scored 15% sound-level error against 30% for
-  `small`, took 313 s for 52 s of audio and peaked near 2 GB. On automatic language it translated the clip.
-- 9:16 only.
-
-## Measurements
+## Measurements on this machine (WSL2, 8 cores, 10 GB, no GPU)
 
 | What | Result |
 |---|---|
-| Speech `small` (hi) | 30% error, 158–203 s, 0.9 GB |
-| Speech `large-v3-turbo` (hi) | 15% error, 313 s, 2.0 GB |
-| Speech `large-v3-turbo` (auto) | translated into English: unusable |
+| Speech `small` (hi), 52 s | 30% sound-level error, 158–203 s, 0.9 GB |
+| Speech `large-v3-turbo` (hi), 52 s | 15% error, 313–401 s, 2.0 GB |
+| Speech `large-v3-turbo` (language auto) | translated into English: unusable |
+| `qwen3:4b-instruct`, 5-beat storyboard, idle machine | 43 s (1867 tokens in, 391 out, 9 tok/s) |
+| Same model while memory was swapping | over 290 s, timed out |
+| Unit tests | 72 pass, 93 s |
 
-The error compares consonant skeletons against the benchmark's hand-corrected lines, so it measures what was heard,
-not spelling. It is one clip. Word timestamp accuracy has no hand-timed reference yet.
+The speech error compares consonant skeletons with the benchmark's corrected lines, on one clip.
 
 ## Blockers
 
-- Only one real raw video is available. Two more are needed for P0 acceptance.
-- No model here can see video frames. Visual checks are rule-based until one is authorised.
-- 10 GB of memory: a render, the speech model and the dev server together cause heavy swapping.
+1. **Only one real raw video.** Two more for phase 1, five for phase 4.
+2. **Model quality.** The 4B local model chose poor scenes (product photos on beats about a message). Good direction
+   and any visual review need a stronger model: an authorised API key, or a larger local download and more memory.
+3. **No GPU.** Local image and video generation are not practical here; the video creator needs a provider for them.
 
 ## Checkpoints and rollback
 
-Local branch `feat/video-editor`, not pushed. `git log --oneline` lists checkpoints; `git revert <commit>` undoes one.
-`95499c9` is the two-approval editor before this work.
+Branch `feat/video-editor`, local only. `git revert <commit>` undoes one step.
+`95499c9` two-approval editor · `544584d` storyboard, pauses, language · `44e1762` agent, scenes, critic (unwired)
