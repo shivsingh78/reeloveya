@@ -1,7 +1,7 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { Alert, api, Badge, Label, Loading, Title, useData } from "@/components/ui";
+import { Alert, api, Badge, generatedBy, Label, Loading, Title, useData } from "@/components/ui";
 import { ImportPanel } from "@/components/import-panel";
 import { Watches } from "@/components/watches";
 
@@ -40,12 +40,15 @@ export default function Trends() {
   async function generate(topic: string, insightId: string) {
     setMsg("");
     try {
-      const s = await api("/api/scripts", { method: "POST", body: { topic, insightId, language: "english", duration: 15 } });
+      const s = await api("/api/scripts", { method: "POST", body: { topic, insightId, language: "english", duration: 15, provider: writeWithAi ? "ai" : "template" } });
       router.push(`/studio/${s.id}`);
     } catch (err: any) { setMsg(err.message); }
   }
 
-  const ai = data.providers.find(p => p.id === "openai")?.state === "configured";
+  const ai = data.ai.ready;
+  // A selected local model is always tried, so its error is shown rather than a template.
+  const writeWithAi = ai || data.ai.selected === "ollama";
+  const generateLabel = writeWithAi || (data.ai.selected === "template" && data.mode === "demo") ? "Generate Script" : "Generate template script";
   async function analyze(insightId: string) {
     setMsg(""); setAnalyzing(insightId);
     try { await api(`/api/insights/${insightId}/analyze`, { method: "POST" }); await reload(); }
@@ -95,16 +98,17 @@ export default function Trends() {
               <p className="mt-2 text-sm text-mute"><span className="text-fg">Opportunities:</span> {i.opportunities.join("; ")}</p>
               {i.analysis && <div className="mt-2 space-y-1 text-sm text-mute">
                 <p><span className="text-fg">AI analysis:</span> {i.analysis.category}, {i.analysis.hookType}. {i.analysis.pattern} Audience: {i.analysis.audience}.</p>
-                <p><span className="text-fg">Original angles:</span> {i.analysis.opportunities.join("; ")}</p></div>}
+                <p><span className="text-fg">Original angles:</span> {i.analysis.opportunities.join("; ")}</p>
+                {i.analysis.source && <p className="text-xs">{generatedBy(i.analysis.source, i.analysis.model, i.analysis.ms ?? 0, data.costs.aiCalls.find(c => c.task === "analyze" && c.model === i.analysis!.model)?.usd ?? 0)}</p>}</div>}
               {(data.snapshotCounts[i.id] ?? 0) > 1 && <p className="mt-1 text-xs text-mute">{data.snapshotCounts[i.id]} metric snapshots saved</p>}
               {ai && !i.analysis && <button className="btn mr-2 mt-3" disabled={!!analyzing} onClick={() => analyze(i.id)}>{analyzing === i.id ? "Analyzing…" : "Analyze with AI"}</button>}
               {i.imported ? (
                 // Ask for the user's own topic so another creator's caption is never copied into a script.
                 <form className="mt-3 flex flex-col gap-2 sm:flex-row" onSubmit={e => { e.preventDefault(); generate(topics[i.id], i.id); }}>
                   <input aria-label={`Your topic, inspired by ${i.topic}`} className="field" required maxLength={100} placeholder="Your own topic, inspired by this" value={topics[i.id] ?? ""} onChange={e => setTopics({ ...topics, [i.id]: e.target.value })} />
-                  <button className="btn shrink-0">Generate Script</button>
+                  <button className="btn shrink-0">{generateLabel}</button>
                 </form>
-              ) : <button className="btn mt-3" onClick={() => generate(i.topic, i.id)}>Generate Script</button>}
+              ) : <button className="btn mt-3" onClick={() => generate(i.topic, i.id)}>{generateLabel}</button>}
             </li>
           ))}
         </ul>

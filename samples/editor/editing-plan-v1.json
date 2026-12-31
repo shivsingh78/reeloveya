@@ -1,0 +1,250 @@
+{
+ "projectId": "83bd0a69",
+ "aspect": "9:16",
+ "sources": [
+  "35cf90cd",
+  "5b6456d5"
+ ],
+ "clips": [
+  {
+   "id": "c1",
+   "mediaId": "35cf90cd",
+   "start": 0.83,
+   "end": 4.331,
+   "framing": "fit",
+   "cropX": 0.5,
+   "zoom": "none",
+   "transition": {
+    "type": "cut",
+    "duration": 0
+   },
+   "captions": [
+    {
+     "start": 0.88,
+     "end": 2.82,
+     "text": "Here is how I stopped losing"
+    },
+    {
+     "start": 2.82,
+     "end": 4.19,
+     "text": "track of invoices."
+    }
+   ],
+   "source": "desk-take-landscape.mp4"
+  },
+  {
+   "id": "c2",
+   "mediaId": "35cf90cd",
+   "start": 11.708,
+   "end": 16.086,
+   "framing": "fit",
+   "cropX": 0.5,
+   "zoom": "punch",
+   "transition": {
+    "type": "crossfade",
+    "duration": 0.25
+   },
+   "captions": [
+    {
+     "start": 11.8,
+     "end": 14.2,
+     "text": "First, I save one invoice template"
+    },
+    {
+     "start": 14.2,
+     "end": 15.87,
+     "text": "with my business details."
+    }
+   ],
+   "source": "desk-take-landscape.mp4"
+  },
+  {
+   "id": "c3",
+   "mediaId": "35cf90cd",
+   "start": 18.19,
+   "end": 20.618,
+   "framing": "fit",
+   "cropX": 0.5,
+   "zoom": "none",
+   "transition": {
+    "type": "crossfade",
+    "duration": 0.25
+   },
+   "captions": [
+    {
+     "start": 18.24,
+     "end": 20.53,
+     "text": "I reuse it for every customer."
+    }
+   ],
+   "source": "desk-take-landscape.mp4"
+  },
+  {
+   "id": "c4",
+   "mediaId": "5b6456d5",
+   "start": 0.85,
+   "end": 5.203,
+   "framing": "crop",
+   "cropX": 0.5,
+   "zoom": "punch",
+   "transition": {
+    "type": "crossfade",
+    "duration": 0.25
+   },
+   "captions": [
+    {
+     "start": 0.9,
+     "end": 2.6,
+     "text": "Second, I add a due date"
+    },
+    {
+     "start": 2.6,
+     "end": 5.203,
+     "text": "and a UPI code to each bill."
+    }
+   ],
+   "source": "phone-take-portrait.mov"
+  },
+  {
+   "id": "c5",
+   "mediaId": "5b6456d5",
+   "start": 7.43,
+   "end": 11.541,
+   "framing": "crop",
+   "cropX": 0.5,
+   "zoom": "none",
+   "transition": {
+    "type": "crossfade",
+    "duration": 0.25
+   },
+   "captions": [
+    {
+     "start": 7.48,
+     "end": 9.56,
+     "text": "Third, every Monday I check which"
+    },
+    {
+     "start": 9.56,
+     "end": 11.47,
+     "text": "invoices are still unpaid."
+    }
+   ],
+   "source": "phone-take-portrait.mov"
+  },
+  {
+   "id": "c6",
+   "mediaId": "5b6456d5",
+   "start": 13.43,
+   "end": 15.866,
+   "framing": "crop",
+   "cropX": 0.5,
+   "zoom": "punch",
+   "transition": {
+    "type": "crossfade",
+    "duration": 0.25
+   },
+   "captions": [
+    {
+     "start": 13.48,
+     "end": 15.81,
+     "text": "Then I send one polite reminder."
+    }
+   ],
+   "source": "phone-take-portrait.mov"
+  }
+ ],
+ "captions": {
+  "enabled": true,
+  "position": "bottom",
+  "size": "large"
+ },
+ "audio": {
+  "keepOriginal": true
+ },
+ "removed": [
+  {
+   "mediaId": "35cf90cd",
+   "start": 0,
+   "end": 0.83,
+   "reason": "silence"
+  },
+  {
+   "mediaId": "35cf90cd",
+   "start": 4.331,
+   "end": 6.627,
+   "reason": "silence"
+  },
+  {
+   "mediaId": "35cf90cd",
+   "start": 9.876,
+   "end": 11.708,
+   "reason": "silence"
+  },
+  {
+   "mediaId": "35cf90cd",
+   "start": 16.086,
+   "end": 18.19,
+   "reason": "silence"
+  },
+  {
+   "mediaId": "35cf90cd",
+   "start": 20.618,
+   "end": 22.28,
+   "reason": "silence"
+  },
+  {
+   "mediaId": "35cf90cd",
+   "start": 6.627,
+   "end": 9.876,
+   "reason": "not selected"
+  },
+  {
+   "mediaId": "5b6456d5",
+   "start": 0,
+   "end": 0.85,
+   "reason": "silence"
+  },
+  {
+   "mediaId": "5b6456d5",
+   "start": 5.203,
+   "end": 7.43,
+   "reason": "silence"
+  },
+  {
+   "mediaId": "5b6456d5",
+   "start": 11.541,
+   "end": 13.43,
+   "reason": "silence"
+  },
+  {
+   "mediaId": "5b6456d5",
+   "start": 15.866,
+   "end": 17.44,
+   "reason": "silence"
+  }
+ ],
+ "limitations": [
+  "Reference not used, https://instagram.com/reel/SAMPLE123: Only the address is stored. The video behind a link is not downloaded, so nothing was measured. Upload a copy you may use, or describe the style.",
+  "No visual model: the edit does not know what is on screen.",
+  "Footage with a different shape is fitted over a blurred background, so nothing is cropped away."
+ ],
+ "provenance": {
+  "references": [
+   "551d9bf7",
+   "0a785b6e"
+  ],
+  "analyses": [
+   "35cf90cd",
+   "5b6456d5"
+  ]
+ },
+ "planner": {
+  "source": "ollama",
+  "model": "qwen3:4b-instruct",
+  "ms": 124519,
+  "note": "Maintain a clear, fast-paced narrative with meaningful segments, removing false starts and repetition while aligning with the reference style of big bottom captions and crossfades."
+ },
+ "id": "9f00bdee",
+ "version": 1,
+ "createdAt": "2026-12-30T13:16:00.874Z"
+}

@@ -2,11 +2,14 @@
 import { config } from "../env.ts";
 
 type Handler = (id: string) => Promise<void>;
-const g = globalThis as unknown as { rvQueue?: { live: Set<string>; waiting: [string, Handler][]; active: number; boss?: Promise<any> } };
+const g = globalThis as unknown as { rvQueue?: { live: Set<string>; waiting: [string, Handler][]; active: number; boss?: Promise<any>; handlers?: Map<string, Handler> } };
 const q = (g.rvQueue ??= { live: new Set(), waiting: [], active: 0 });
+// Video renders and editor jobs share one queue, so only RENDER_CONCURRENCY heavy jobs run at once.
+const handlers = (q.handlers ??= new Map<string, Handler>());
+export const registerHandler = (kind: string, handler: Handler) => void handlers.set(kind, handler);
 export const isLive = (id: string) => q.live.has(id);
 
-async function bossFor(handler: Handler) {
+async function bossFor() {
   return (q.boss ??= (async () => {
     const { PgBoss } = await import("pg-boss");
     const c = config();
@@ -15,6 +18,8 @@ async function bossFor(handler: Handler) {
     await boss.start();
     await boss.createQueue("render", { policy: "exclusive", retryLimit: 1, retryDelay: 5, heartbeatSeconds: 30, expireInSeconds: c.render.timeoutSec + 300 });
     await boss.work("render", { batchSize: 1, localConcurrency: c.render.concurrency, pollingIntervalSeconds: 1 }, async ([job]: any[]) => {
+      const handler = handlers.get(job.data.kind ?? "render");
+      if (!handler) throw new Error(`No handler for ${job.data.kind}`);
       q.live.add(job.data.id);
       try { await handler(job.data.id); } finally { q.live.delete(job.data.id); }
     });
@@ -30,11 +35,12 @@ function pump() {
   }
 }
 
-export async function enqueueJob(id: string, handler: Handler) {
+export async function enqueueJob(id: string, handler: Handler, kind = "render") {
+  registerHandler(kind, handler);
   if (q.live.has(id)) return;
   if (config().databaseUrl) {
-    const boss = await bossFor(handler);
-    await boss.send("render", { id }, { singletonKey: id });
+    const boss = await bossFor();
+    await boss.send("render", { id, kind }, { singletonKey: id });
     return;
   }
   q.live.add(id);

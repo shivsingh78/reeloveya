@@ -1,3 +1,4 @@
+import type { EditJob, EditMedia, EditPlan, EditProject, EditReference, MediaAnalysis } from "./edit/types.ts";
 export type Language = "english" | "hindi" | "hinglish";
 export type ScriptStatus = "DRAFT" | "IN_REVIEW" | "APPROVED" | "REJECTED";
 export type RenderStatus = "queued" | "rendering" | "completed" | "failed";
@@ -36,8 +37,9 @@ export interface Asset {
   width?: number; height?: number; duration?: number; cacheKey?: string;
 }
 export interface Watch { id: string; url: string; intervalHours: number; createdAt: string; createdBy: string; lastRunAt?: string; lastMessage?: string }
-export interface AiCall { id: string; at: string; task: string; model: string; promptVersion: string; inputTokens: number; outputTokens: number; usd: number; ok: boolean; error?: string }
-export interface Analysis { category: string; hookType: string; pattern: string; audience: string; opportunities: string[]; model: string; promptVersion: string }
+export interface Generation { source: "ollama" | "openai" | "template"; model?: string; ms: number; usd: number }
+export interface AiCall { provider?: "ollama" | "openai"; ms?: number; id: string; at: string; task: string; model: string; promptVersion: string; inputTokens: number; outputTokens: number; usd: number; ok: boolean; error?: string }
+export interface Analysis { category: string; hookType: string; pattern: string; audience: string; opportunities: string[]; model: string; promptVersion: string; source?: "ollama" | "openai"; ms?: number }
 export interface ScriptContent {
   hook: string; scenes: Scene[]; cta: string;
   duration: number; language: Language; narrationFile?: string; narrationName?: string;
@@ -49,6 +51,7 @@ export interface Script {
   approval?: { version: number; hash: string; at: string };
   reviewNote?: string;
   history: { version: number; at: string; content: ScriptContent }[];
+  generation?: Generation;
   voiceRevision?: number; // bumps when a narration segment is re-synthesised
 }
 export interface Render {
@@ -65,6 +68,8 @@ export interface Settings {
 }
 export interface Activity { id: string; at: string; text: string }
 export interface Database {
+  editProjects: EditProject[]; editMedia: EditMedia[]; editAnalyses: MediaAnalysis[];
+  editReferences: EditReference[]; editPlans: EditPlan[]; editJobs: EditJob[];
   insights: Insight[]; scripts: Script[]; renders: Render[];
   activity: Activity[]; settings: Settings;
   profiles: Profile[]; imports: ImportJob[]; spend: Spend[];

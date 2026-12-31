@@ -28,8 +28,10 @@ export function compositionHtml(c: ScriptContent, settings: Settings, list: Beat
     const attrs = `id="m${i}" class="clip bg" data-start="${b.start}" data-duration="${b.duration}" data-track-index="0" src="${esc(v.src)}"`;
     return v.kind === "video" ? `<video ${attrs} muted playsinline></video>` : `<img ${attrs} alt="">`;
   }).join("\n");
+  // Titles that number themselves ("1. ...") replace the automatic scene numbers.
+  const numbered = list.some(b => b.kind === "scene" && /^\d+\./.test(b.title));
   const clips = list.map((b, i) => {
-    const kicker = b.kind === "hook" ? "" : b.kind === "cta" ? esc(settings.handle) : String(i).padStart(2, "0");
+    const kicker = b.kind === "cta" ? esc(settings.handle) : b.kind === "hook" || numbered ? "" : String(i).padStart(2, "0");
     return `<section id="b${i}" class="clip beat ${b.kind}${media.visuals?.[i] ? " over" : ""}" data-start="${b.start}" data-duration="${b.duration}" data-track-index="1">
   <div class="glow"></div>
   <div class="box">${kicker ? `<div class="kicker">${kicker}</div>` : ""}
@@ -40,8 +42,10 @@ export function compositionHtml(c: ScriptContent, settings: Settings, list: Beat
   const anim = list.map((b, i) => `
   tl.fromTo("#b${i} .glow",{scale:.7,opacity:0},{scale:1.15,opacity:1,duration:${b.duration},ease:"none"},${b.start});
   ${media.visuals?.[i]?.kind === "image" ? `tl.fromTo("#m${i}",{scale:1},{scale:1.09,duration:${b.duration},ease:"none"},${b.start});` : ""}
-  ${b.kind === "hook" ? "" : `tl.fromTo("#b${i} .kicker",{x:-60,opacity:0},{x:0,opacity:1,duration:.3},${b.start});`}
-  tl.fromTo("#b${i} h1 .w",{y:70,opacity:0},{y:0,opacity:1,duration:.35,stagger:${Math.min(0.08, (b.duration * 0.3) / b.title.split(/\s+/).length).toFixed(3)},ease:"back.out(1.6)"},${b.start});
+  ${b.kind === "hook" || (numbered && b.kind === "scene") ? "" : `tl.fromTo("#b${i} .kicker",{x:-60,opacity:0},{x:0,opacity:1,duration:.3},${b.start});`}
+  // The opening line is visible on the first frame: it slides but does not fade.
+  tl.fromTo("#b${i} h1 .w",{y:${i ? 70 : 24},opacity:${i ? 0 : 1}},{y:0,opacity:1,duration:.35,stagger:${Math.min(0.08, (b.duration * 0.3) / b.title.split(/\s+/).length).toFixed(3)},ease:"back.out(1.6)"},${b.start});
+  ${i < list.length - 1 ? `tl.to("#b${i} .box",{opacity:0,duration:.18},${(b.start + b.duration - 0.18).toFixed(2)});` : ""}
   tl.fromTo("#b${i} .rule",{scaleX:0},{scaleX:1,duration:.5,ease:"power3.out"},${b.start + 0.15});
   ${b.narration && captions === "reveal" ? `tl.fromTo("#b${i} .n",{opacity:.2},{opacity:1,duration:.12,stagger:${(((b.speech ?? b.duration * 0.75) * 0.9) / b.narration.split(/\s+/).length).toFixed(3)}},${b.start + 0.05});` : ""}`).join("");
   const audio = (media.audio ?? []).map((a, i) => `<audio id="a${i}" src="${esc(a.src)}" data-start="${a.start}" data-duration="${a.duration}" data-track-index="${2 + i}" data-volume="1"></audio>`).join("\n");
@@ -56,7 +60,9 @@ body{font-family:'RV',sans-serif;color:#f4f4f6}
 #root{position:relative;width:1080px;height:1920px;overflow:hidden}
 .bg{position:absolute;inset:0;width:1080px;height:1920px;object-fit:cover;z-index:0}
 .beat{position:absolute;inset:0;background:#111114;overflow:hidden;z-index:1}
-.beat.over{background:linear-gradient(rgba(10,10,14,.55),rgba(10,10,14,.72))}
+/* Text sits high on a dark top half, so artwork or footage stays clear below it. */
+.beat.over{background:linear-gradient(rgba(10,10,14,.72) 0%,rgba(10,10,14,.6) 52%,rgba(10,10,14,0) 60%)}
+.beat.over .box{top:250px}
 .beat.over .glow{display:none}
 .glow{position:absolute;width:1300px;height:1300px;left:-110px;top:120px;border-radius:50%;background:radial-gradient(circle,${accent}38 0%,transparent 62%)}
 .box{position:absolute;left:90px;right:120px;top:460px}

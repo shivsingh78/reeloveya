@@ -1,103 +1,138 @@
-# Reeloveya (internal prototype)
+# Reeloveya
 
-> **Read this first (2026-12-30).** Configuration, accounts and database setup below replace any older
-> instructions in this file (old `APIFY_MODE`/`APIFY_TOKEN` names are no longer read). See `PROGRESS.md` and `.env.example`.
+MadQuick internal studio: observation → analysis → script → human approval → faceless 9:16 video → download.
+Status of every feature: [`PROGRESS.md`](PROGRESS.md). Every setting: [`.env.example`](.env.example).
 
-## Current setup
-
-```bash
-npm install
-npm run build && npm start          # http://127.0.0.1:3100, demo mode, no keys needed
-npm run user:add -- you@company approver   # creating any account turns sign-in on
-```
-
-PostgreSQL (optional): set `DATABASE_URL` in `.env.local`, then `npm run db:migrate`, or
-`npm run db:import` to also copy `data/db.json` (left untouched). Back up `data/` first.
-
-Going live (administrator): set `APP_MODE=live`, `AUTH_SECRET`, `MONTHLY_API_BUDGET_USD`,
-`MAX_VIDEO_COST_USD`, then per provider `*_ENABLED=true` and its key (Apify also `APIFY_AUTHORIZED_BY`).
-Check Settings, then try one small request per provider and compare with the vendor's bill.
-
-```
-Browser -> Next.js routes (auth, roles) -> services -> repository (JSON | PostgreSQL)
-                                              |-> Apify / OpenAI / Sarvam / Pexels (budget ledger)
-                                              |-> job queue (memory | pg-boss) -> HyperFrames + FFmpeg -> MP4
-```
-
-Data flow: ingest -> analyse -> draft -> review -> approve -> voice -> render -> ffprobe -> download.
-
-Checks: `npm run typecheck`, `lint`, `test`, `build`, `test:e2e`, `test:render`,
-and `TEST_DATABASE_URL=... npm run test:db`.
-
----
-
-
-Observation → analysis → script → human approval → faceless vertical video → preview and download.
+## Stack
+Next.js 15 and TypeScript 5, Tailwind 4, HyperFrames + FFmpeg (bundled binaries, local headless Chrome),
+PostgreSQL + Drizzle + pg-boss (optional; a JSON file otherwise). Node 22+.
 
 ## Run
-Needs Node 22+ and about 1 GB free RAM for rendering. No API keys.
-
     npm install
     npm run build
-    npm start            # http://127.0.0.1:3100
+    npm start                                   # http://127.0.0.1:3100
+    npm run user:add -- you@company approver    # prints a password once
 
-FFmpeg/ffprobe come from npm packages. HyperFrames uses a local headless Chrome
-(on a fresh machine it may download one on the first render).
+With no keys the app runs in demo mode. Until the first account exists, demo mode is open and
+anyone on the computer can approve. Live mode always requires sign-in.
+The server listens on localhost only; put it behind HTTPS before letting other machines in.
 
-Tests: `npm run typecheck`, `npm test`, `npm run build && npm run test:e2e`
-(e2e uses port 3200 and Chrome at `~/.local/bin/google-chrome`, or set `CHROME_PATH`).
+## AI Video Editor (`/editor`)
+Upload your own footage, say what the video is for, and get a preview. Ask for changes until it is right, then
+approve it and export in HD. Originals are stored read-only and never rewritten.
 
-Data lives in `./data` (delete it to reset to the demo dataset). Sample videos: `./samples`.
-Demo dataset: `lib/demo.ts` (synthetic).
+    footage + context -> analysis -> plan -> validation -> preview -> quality check -> you
+      changes -> typed edits to the same timeline -> new version -> preview -> you
+      approve -> HD export of exactly that version -> output check -> download
 
-## Apify import (optional)
-Off by default. Try it free with made-up responses: `APIFY_MODE=synthetic npm start`.
+LangGraph (`lib/edit/workflow.ts`) decides the next step and waits for you; pg-boss jobs do the media work.
+Its checkpoints are in PostgreSQL (schema `langgraph`, created on first use) or, without a database, in
+`STORAGE_PATH/edits/workflow.bin`. A failed step is tried twice, then pauses with Retry and Stop.
 
-Actors: `apify/instagram-profile-scraper` (followers, private flag) and `apify/instagram-reel-scraper` (plays, likes, comments, caption, time).
-These collect from Instagram's public web pages. They are **not** Meta's official API, and Instagram's terms restrict automated collection. Management should accept that risk in writing before live use.
+**Editing:** silence removal, false starts, repeated takes and fillers (needs a transcript), target length,
+reordering, fit or face-aware crop, punch and slow zoom, speed, fades and crossfades, captions with a rise
+animation, colour presets, loudness levelling and a brand name on screen.
 
-**Live integration test (not yet run):**
-1. Record who authorized it and which accounts may be collected.
-2. Copy `.env.example` to `.env.local`; set `APIFY_MODE=live`, a development token, `APIFY_AUTHORIZED_BY`, `APIFY_MAX_USD_PER_IMPORT=0.02`, `APIFY_MONTHLY_USD_CAP=0.10`, `APIFY_ALLOWED_HANDLES=<your own account>`, `APIFY_MAX_POSTS=3`.
-3. Set a spending limit in the Apify console too.
-4. Restart, import your own profile once (estimate $0.0104).
-5. Compare followers, captions and counts with Instagram, and the cost with the Apify console.
+**Two approvals.** The first preview is a rough cut: best takes, silences removed, cropped to the speaker, no
+captions or graphics. There you correct the transcript (an emptied line cuts that part) and ask for cut changes.
+Approving it composes the edit: scenes with split screens, cards, counters, labels, captions and an end card,
+chosen by rules from what is said and drawn with HyperFrames. Change single scenes (`keep the speaker
+full-screen in scene 5`, `add a visual to scene 3`, `change the opening hook to "…"`), then approve and export.
+The end card says `Comment "WORD"` if the instructions ask for it. Screens and chats are labelled samples.
+Upload your own pictures as B-roll to appear on the cards.
 
-Limits: trend score needs views, likes, comments and followers. "Views" is Apify's view or play count. No transcripts, media downloads or scheduled monitoring. Cost booking is an estimate that never goes below list price; the console is authoritative.
+**Feedback** understood without a model: `remove clip 2`, `cut the first 3 seconds`, `move clip 4 to the start`,
+`captions bigger` / `at the top` / `off`, `change caption "old" to "new"`, `no zoom`, `crossfade`, `1.2x`,
+`warmer`, `don't crop`, `make it 30 seconds`, `keep the pauses`, `go back to version 2`. Anything else goes to
+the local Ollama model when selected; what is still not understood is reported, not guessed.
 
-## Two-minute demo
-1. **Overview** (15s): the production line and the approval gate. Demo figures are labelled.
-2. **Trends** (30s): paste `https://www.instagram.com/reel/AbC123xyz/`, add a topic, an opening line and four metrics. Show score and hook analysis. Say clearly: nothing is fetched from Instagram.
-3. **Generate Script** (30s): edit the hook, Save, Submit for review, Approve, then edit again to show approval is cancelled. Save, resubmit, approve.
-4. **Generate video** (30s): a 15s render takes roughly half a minute. While waiting, open a sample.
-5. **Projects** (15s): play, download. Studio also has a Hindi script waiting for approval.
+**Set up**
+1. With PostgreSQL, run `npm run db:migrate` once. The rest of the app works without it.
+2. Transcription and face-aware crop are optional and local. Install once, then set `TRANSCRIBE_PYTHON`:
 
-## Real versus mocked
-| Real and tested | Mocked or missing |
-| --- | --- |
-| URL validation | Live Instagram collection (Apify built, tested with synthetic responses only) |
-| Server-side approval gate and versioning | AI script writing (fixed templates per language; body lines do not depend on the topic) |
-| 1080×1920 30fps MP4 rendering | AI voice (silent unless you upload a recording; no caption/voice sync) |
-| Narration file mixed into the MP4 | Transcription |
-| Video upload stored and inspected | Analysis of uploaded video content |
-| Trend score and hook rules (simple heuristics) | Monitored profiles (3 fake handles) |
-| JSON persistence across restart | Login, roles, multiple users |
+        python3 -m venv ~/.venvs/whisper && ~/.venvs/whisper/bin/pip install faster-whisper "opencv-python-headless<5"
+        ~/.venvs/whisper/bin/python -c 'from faster_whisper import WhisperModel; WhisperModel("small.en")'   # downloads the model once
+
+   `small.en` is English only. For Hindi or Hinglish download a multilingual model the same way and set
+   `TRANSCRIBE_MODEL`. If the words cover little of the audible speech they are discarded, not captioned.
+3. For model-assisted plans set `AI_PROVIDER=ollama` and, on a CPU-only laptop, `OLLAMA_NUM_THREAD=4`.
+   Any other provider setting gives a labelled rule-based plan; the editor never calls a paid service.
+
+Previews are 540p. Exports are 1080p, or 4K for a 16:9 project from 4K footage. A reference link is stored but
+never downloaded. There is no visual model, so the editor does not know what is on screen.
+
+## Database (optional)
+Set `DATABASE_URL` in `.env.local`, then either `npm run db:migrate` (empty) or
+`npm run db:import` (migrates and copies `data/db.json`, which is left unchanged).
+Media stays in `STORAGE_PATH`. Back up both. Without a database, run one app process only.
+
+A local database, if you need one:
+
+    docker run -d --name reeloveya-pg -e POSTGRES_PASSWORD=<choose> -e POSTGRES_DB=reeloveya \
+      -p 127.0.0.1:5432:5432 -v reeloveya-pg:/var/lib/postgresql/data postgres:16-alpine
+
+## Demo and live mode
+| | `APP_MODE=demo` | `APP_MODE=live` |
+| --- | --- | --- |
+| Instagram data | manual, upload, synthetic Apify | manual, upload, real Apify |
+| Scripts | templates, or Ollama | OpenAI or Ollama (template only if chosen) |
+| Voice | your recording, or silent | your recording, Sarvam, or silent |
+| Stock media | motion graphics, company assets | plus Pexels |
+
+A provider that is enabled but incomplete shows as unavailable in Settings. It is never replaced by a mock.
+
+## Local AI with Ollama (optional)
+Set `AI_PROVIDER=ollama` in `.env.local`, run `ollama pull qwen3:4b-instruct`, then restart the app.
+It works in demo and live mode, costs nothing and accepts only loopback addresses. The model name is read
+from `OLLAMA_MODEL`. It needs about 3 GB of free memory. On a CPU-only laptop set `OLLAMA_NUM_THREAD=4`; letting
+Ollama use every core can make it too slow to finish (see `PROGRESS.md`).
+
+## Going live (administrator)
+Put values in `.env.local` (never in Git), then restart.
+
+1. All: `APP_MODE=live`, `AUTH_SECRET` (`openssl rand -hex 32`), `APP_URL`, `MONTHLY_API_BUDGET_USD`.
+2. Apify: `APIFY_ENABLED=true`, `APIFY_API_TOKEN`, `APIFY_AUTHORIZED_BY` (who approved collection).
+   Start with `APIFY_MAX_RESULTS=3` and `APIFY_ALLOWED_HANDLES=<your own account>`.
+3. OpenAI: `OPENAI_ENABLED=true`, `OPENAI_API_KEY`.
+4. Sarvam: `SARVAM_ENABLED=true`, `SARVAM_API_KEY`, `MAX_VIDEO_COST_USD`.
+5. Pexels: `PEXELS_ENABLED=true`, `PEXELS_API_KEY`.
+
+Set spending limits in each vendor's console too. Then test one small request per provider and
+compare the result and the bill with the ledger in Settings. `npm run test:live -- <instagram url> 0.10` does this
+(**paid**; uses `data/live-test`). Verification status is in `PROGRESS.md`.
+
+Apify actors read Instagram's public web pages. They are not Meta's official API, and Instagram's terms
+restrict automated collection; management should accept that in writing first.
 
 ## Architecture
-    app/            pages and API route handlers (Next.js 15)
-    lib/store.ts    Repository interface, JSON file implementation
-    lib/scripts.ts  versions, state machine DRAFT > IN_REVIEW > APPROVED|REJECTED
-    lib/insights.ts ingestion boundary      lib/analysis.ts  scoring
-    lib/providers/  script, voice, transcription, video interfaces (only demo script implemented)
-    lib/render/     composition builder, one-at-a-time queue, ffprobe check
+    Browser ── Next.js routes (session, role, rate limit)
+                 │
+               services (lib/scripts, insights, assets, apify, ai, voice, stock)
+                 ├── repository ── JSON file | PostgreSQL
+                 ├── providers ── Apify · OpenAI · Sarvam · Pexels   (budget ledger first)
+                 └── job queue ── memory | pg-boss ── HyperFrames + FFmpeg ── ffprobe ── MP4
 
-A render stores a snapshot of the approved script. Services are separate from routes so MCP tools can call them later.
+`lib/mcp/tools.ts` holds tool schemas over the same services. No MCP server is exposed, and there is no approve tool.
 
-## Before real use
-- Authentication and an approver role. Today anyone who can reach the app can approve.
-- PostgreSQL + Drizzle, pg-boss. The JSON store is safe for one process only.
-- Meta app, App Review and Business Verification.
-- LLM and TTS providers with spend limits and a cost ledger.
-- Word-level caption alignment, stock footage and images, brand logo, more templates.
-- Storage cleanup, upload scanning, rate limits, `npm audit` review.
-# reeloveya
+## Data flow
+1. Ingest: a post is entered, uploaded or imported; metrics that are missing stay missing.
+2. Analyse: rules, or AI on request. Source wording is rejected if a script repeats it.
+3. Draft, edit, submit, approve. Any change makes a new version that needs approval again.
+4. Render the approved snapshot: voice per segment, scene timing from measured audio, backgrounds, MP4.
+5. ffprobe checks size, codec, duration and audio before the video is offered for download.
+
+## Tests
+    npm run typecheck && npm run lint && npm test
+    npm run build && npm run test:e2e          # demo mode, port 3200
+    npm run test:editor                        # editor in the browser: revisions, approval, export; mocked model and transcriber, port 3203
+    TEST_DATABASE_URL=postgres://… npx tsx --test tests/unit/edit.test.ts   # editor on PostgreSQL + pg-boss
+    npm run test:providers                     # live-mode UI, fake providers, port 3201
+    npm run test:ollama:mock                   # Ollama workflow, mocked model, port 3202
+    npm run test:ollama                        # same with the real local model (slow)
+    npm run test:render                        # real 15, 30 and 60 s renders
+    TEST_DATABASE_URL=postgres://… npm run test:db
+
+`test:e2e` uses `.next`, which `npm run dev` overwrites. While the dev server runs, use a separate folder:
+`NEXT_DIST_DIR=.next-test npm run build && NEXT_DIST_DIR=.next-test npm run test:e2e`.
+
+No test calls a paid service. Browser tests use `~/.local/bin/google-chrome` or `CHROME_PATH`.

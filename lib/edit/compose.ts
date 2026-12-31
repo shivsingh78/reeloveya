@@ -1,0 +1,152 @@
+/** Draws every scene's graphics and captions with HyperFrames, all changed scenes in one browser session, as
+ *  transparent frames that FFmpeg lays over the speaker. All text is escaped; markup and styles are only ours. */
+import { copyFileSync, mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { config } from "../env.ts";
+import { esc, FONTS } from "../render/composition.ts";
+import { ffmpegPath, ffprobePath, run } from "../render/probe.ts";
+import { FPS, frameCount } from "./timeline.ts";
+import type { Clip, PlanBody } from "./types.ts";
+
+/** Split layout: share of the height taken by the panel. */
+export const PANEL = 0.44;
+export const THEME = { panel: "#5C0813", cream: "#FBF1E4", accent: "#C41F1F", keyword: "#FF6257", gold: "#F5DD4B", ink: "#14100F" };
+
+export interface Segment { clip: Clip; plan: Pick<PlanBody, "captions" | "cta" | "brand">; assets: string[]; still?: string; out: string }
+
+/** One picture list per segment, then markup and timeline for the whole run. Times are in output seconds. */
+export function sceneHtml(segments: Segment[], size: { width: number; height: number }): { html: string; frames: number } {
+  const clips: string[] = [], js: string[] = [];
+  let offset = 0, n = 0;
+  const k = size.width / 1080;
+  for (const { clip: c, plan, assets, still } of segments) {
+    const speed = c.speed ?? 1, seconds = frameCount(c) / FPS, speech = (c.end - c.start) / speed, t0 = offset;
+    const at = (source: number) => t0 + Math.max(0, Math.min(speech, (source - c.start) / speed));
+    const block = (from: number, to: number, cls: string, body: string) => {
+      const id = `s${n++}`;
+      clips.push(`<div id="${id}" class="seg ${cls}">${body}</div>`);
+      js.push(`tl.set("#${id}",{visibility:"visible"},${from.toFixed(3)});tl.set("#${id}",{visibility:"hidden"},${(to - 0.001).toFixed(3)});`);
+      return id;
+    };
+    const pop = (sel: string, when: number, from = "y:50,opacity:0") => js.push(`tl.fromTo("${sel}",{${from}},{x:0,y:0,scale:1,opacity:1,duration:0.28,ease:"power3.out",immediateRender:true},${when.toFixed(3)});`);
+    const s = c.scene;
+    if (s && s.template !== "talk") {
+      const id = `g${n}`, items = s.items ?? [], first = items[0] ? at(items[0].at) : t0 + 0.3;
+      const panel = s.layout === "split" ? "panel cream" : s.layout === "card" ? "cover red" : "over";
+      const img = (i: number, cls = "") => assets[i] ? `<img class="${cls}" src="${esc(assets[i])}" alt="">` : `<div class="${cls} ph">Product photo</div>`;
+      const title = s.title ? esc(s.title) : "";
+      let body = "";
+      if (s.template === "hook") body = `<div class="pill big" id="${id}">${title.replace("→", "<em>→</em>")}</div>`;
+      else if (s.template === "strike") body = `<div class="pill big" id="${id}">${title}<i class="strike" id="${id}x"></i></div>`;
+      else if (s.template === "flow" || s.template === "channels") body = `<div class="row">${items.map((it, i) => `<div class="pill" id="${id}i${i}">${esc(it.text)}</div>`).join("")}</div>`;
+      else if (s.template === "window") body = `<div class="win" id="${id}"><div class="bar">${title}</div><div class="rows"><p>Message<b></b></p><p>Audience<b></b></p><div class="btn" id="${id}b">${esc(items[0]?.text ?? "Run")}</div></div></div><div class="tag">Sample screen</div>`;
+      else if (s.template === "counter") body = `<div class="num" id="${id}">0</div><div class="sub">${title}</div><div class="dots"></div>`;
+      else if (s.template === "checklist") body = `<div class="card" id="${id}">${img(0, "photo")}<div class="ticks">${items.map((it, i) => `<div class="tick" id="${id}i${i}">${esc(it.text)}<span>✓</span></div>`).join("")}</div></div><div class="tag">Sample message</div>`;
+      else if (s.template === "product") body = `<div class="card" id="${id}">${img(0, "photo")}<div class="bars"><b></b><b></b></div><div class="btn" id="${id}b">${title}</div></div><div class="tag">Sample message</div>`;
+      else if (s.template === "chat") body = `<div class="bub in" id="${id}"><small>Customer</small>I have a question</div><div class="bub out" id="${id}b"><small>${esc(plan.brand ?? "Business")}</small>Here is your answer</div><div class="tag">Sample chat</div>`;
+      else if (s.template === "wordmark") body = `<div class="wm" id="${id}">${title}</div><div class="rule" id="${id}r"></div>`;
+      else if (s.template === "previous") body = `<div class="prev" id="${id}">${still ? `<img src="${esc(still)}" alt="">` : ""}<div class="play">▶</div></div><div class="sub low">${title}</div>`;
+      else if (s.template === "broll") body = assets.length > 1 ? `<div class="grid" id="${id}">${assets.slice(0, 6).map((_, i) => img(i)).join("")}</div>` : `<div class="shot" id="${id}">${img(0)}</div>`;
+      block(t0, t0 + speech, panel, body);
+      // Entrances, then whatever lands on a particular word.
+      if (s.template === "hook") pop(`#${id}`, t0, "y:-40,opacity:0");
+      else if (s.template === "flow" || s.template === "channels") items.forEach((it, i) => pop(`#${id}i${i}`, at(it.at), "y:-40,opacity:0"));
+      else pop(`#${id}`, t0);
+      if (s.template === "strike") js.push(`tl.fromTo("#${id}x",{scaleX:0},{scaleX:1,duration:0.3,immediateRender:true},${first.toFixed(3)});`);
+      if (s.template === "window" || s.template === "product") js.push(`tl.to("#${id}b",{scale:0.93,duration:0.1,yoyo:true,repeat:1},${Math.min(first + 0.5, t0 + speech - 0.3).toFixed(3)});`);
+      if (s.template === "counter") js.push(`tl.fromTo("#${id}",{textContent:0},{textContent:${Number(s.value) || 0},duration:${Math.max(0.6, Math.min(1.5, first - t0 + 0.4)).toFixed(3)},snap:{textContent:1},ease:"power1.out"},${t0.toFixed(3)});`);
+      if (s.template === "checklist") items.forEach((it, i) => pop(`#${id}i${i}`, at(it.at), "scale:0.4,opacity:0"));
+      if (s.template === "chat") pop(`#${id}b`, Math.min(first + 0.35, t0 + speech - 0.4));
+      if (s.template === "wordmark") js.push(`tl.fromTo("#${id}r",{scaleX:0},{scaleX:1,duration:0.5,immediateRender:true},${t0.toFixed(3)});`);
+      if (s.template === "broll" || s.template === "previous") js.push(`tl.fromTo("#${id} img",{scale:1},{scale:1.08,duration:${speech.toFixed(3)},ease:"none"},${t0.toFixed(3)});`);
+    }
+    if (plan.captions.enabled) for (const q of c.captions) {
+      const key = q.key?.toLowerCase();
+      const text = q.text.split(/\s+/).map(w => key && w.toLowerCase().includes(key) ? `<em>${esc(w)}</em>` : esc(w)).join(" ");
+      const id = block(at(q.start), Math.max(at(q.start) + 0.1, at(q.end)), `cap ${plan.captions.position}${plan.captions.size === "large" ? " large" : ""}`, `<span>${text}</span>`);
+      js.push(`tl.fromTo("#${id} span",{y:18},{y:0,duration:0.12,immediateRender:true},${at(q.start).toFixed(3)});`);
+    }
+    if (c.tail && plan.cta) {
+      const id = `e${n}`;
+      block(t0 + speech, t0 + seconds, "cover end", `<div id="${id}a" class="cta">${esc(plan.cta.title)}</div>${plan.cta.subtitle ? `<div id="${id}b" class="cta-sub">${esc(plan.cta.subtitle)}</div>` : ""}`);
+      pop(`#${id}a`, t0 + speech + 0.05);
+      if (plan.cta.subtitle) pop(`#${id}b`, t0 + speech + 0.25);
+    }
+    if (plan.brand && s?.layout === "full") block(t0, t0 + speech, "brand", `<span>${esc(plan.brand)}</span>`);
+    offset += seconds;
+  }
+  const frames = Math.round(offset * FPS), total = frames / FPS;
+  const face = (w: number, set: string, range: string) => `@font-face{font-family:'RV';font-weight:${w};src:url('fonts/${FONTS.poppins.pkg}-${set}-${w}-normal.woff2') format('woff2');unicode-range:${range}}`;
+  const ph = Math.round(1920 * PANEL), assets3 = Math.max(...segments.map(s => s.assets.length)) > 3 ? 330 : 520;
+  const css = `${[500, 700, 800].map(w => face(w, "latin", "U+0000-00FF,U+2000-206F,U+2190-21FF") + face(w, "devanagari", "U+0900-097F,U+200C-200D,U+20B9,U+25CC")).join("")}
+*{margin:0;padding:0;box-sizing:border-box}html,body{width:${size.width}px;height:${size.height}px;overflow:hidden;background:transparent}
+#root{position:relative;width:${size.width}px;height:${size.height}px;overflow:hidden}
+#stage{position:absolute;left:0;top:0;width:1080px;height:1920px;transform:scale(${k});transform-origin:0 0;font-family:'RV',sans-serif;font-weight:700;color:${THEME.ink}}
+.seg{position:absolute;visibility:hidden}.panel{left:0;top:0;width:1080px;height:${ph}px;overflow:hidden}.cover{left:0;top:0;width:1080px;height:1920px;overflow:hidden}
+.cream{background:${THEME.cream}}.red{background:${THEME.panel};color:#fff}.over{left:0;top:210px;width:1080px;text-align:center}
+em{font-style:normal;color:${THEME.accent}}
+.pill{display:inline-block;position:relative;background:#fff;border-radius:26px;padding:20px 34px;font-size:46px;box-shadow:0 10px 30px #0004}.pill.big{font-size:60px;font-weight:800;max-width:980px}
+.row{display:flex;justify-content:center;gap:22px;flex-wrap:wrap}.strike{position:absolute;left:24px;right:24px;top:50%;height:12px;border-radius:6px;background:#e02b2b;transform-origin:0 50%}
+.win,.card{position:absolute;left:190px;top:110px;width:700px;background:#fff;border-radius:30px;overflow:hidden;box-shadow:0 18px 50px #5c081340}
+.bar{height:96px;background:${THEME.panel};color:#fff;font-size:40px;line-height:96px;padding-left:36px}.rows{padding:20px 36px 36px}
+.rows p{display:flex;justify-content:space-between;align-items:center;font-size:36px;padding:30px 0;border-bottom:2px solid #eadfce}.rows b,.bars b{display:block;width:260px;height:22px;border-radius:11px;background:#d9cbb8}
+.btn{margin:30px 36px;height:100px;border-radius:20px;background:${THEME.accent};color:#fff;text-align:center;font-size:42px;line-height:100px}.rows .btn{margin:34px 0 0}
+.photo{display:block;width:700px;height:330px;object-fit:cover}.ph{display:flex;align-items:center;justify-content:center;background:#e9dccb;color:#7a6a58;font-size:36px}
+.bars{display:flex;gap:30px;padding:34px 36px 0}
+.ticks{display:flex;flex-wrap:wrap;gap:18px;padding:30px 30px 34px;justify-content:center}.tick{background:${THEME.cream};border-radius:18px;padding:16px 26px;font-size:40px}.tick span{margin-left:14px;color:#11683f}
+.tag{position:absolute;left:0;width:1080px;top:${ph - 62}px;text-align:center;font-size:28px;font-weight:500;opacity:.65}
+.num{position:absolute;top:150px;width:1080px;text-align:center;font-size:250px;line-height:1.1;font-weight:800;color:${THEME.accent};font-variant-numeric:tabular-nums}
+.sub{position:absolute;top:450px;width:1080px;text-align:center;font-size:52px}.sub.low{top:${ph - 120}px}
+.dots{position:absolute;left:140px;top:580px;width:800px;height:170px;background:radial-gradient(circle,${THEME.accent} 6px,transparent 7px) 0 0/40px 34px}
+.bub{position:absolute;border-radius:36px;padding:30px 44px;font-size:52px;line-height:1.3;width:720px;box-shadow:0 14px 40px #5c081326}.bub small{display:block;font-size:30px;font-weight:500}
+.bub.in{left:110px;top:150px;background:#fff}.bub.out{left:250px;top:440px;background:#d9f5dc}
+.wm{position:absolute;top:270px;width:1080px;text-align:center;font-size:150px;font-weight:800;line-height:1.2;color:${THEME.panel}}.rule{position:absolute;left:340px;top:520px;width:400px;height:8px;background:${THEME.accent}}
+.prev{position:absolute;left:150px;top:130px;width:780px;height:520px;border-radius:30px;overflow:hidden;background:#222;box-shadow:0 18px 50px #0004}.prev img{width:100%;height:100%;object-fit:cover}
+.play{position:absolute;left:320px;top:190px;width:140px;height:140px;border-radius:70px;background:#000a;color:#fff;font-size:60px;line-height:140px;text-align:center;padding-left:10px}
+.shot{position:absolute;left:0;top:0;width:1080px;height:${ph}px;overflow:hidden}.shot img,.shot .ph{width:1080px;height:${ph}px;object-fit:cover}
+.grid{position:absolute;left:60px;top:0;width:960px;height:${ph}px;display:flex;flex-wrap:wrap;gap:15px;align-content:center;justify-content:center}.grid img{width:310px;height:${assets3}px;object-fit:cover;border-radius:18px}
+.cap{left:60px;width:960px;top:1390px;text-align:center;line-height:1.6;color:#fff}.cap.top{top:${ph + 40}px}.cap.middle{top:920px}
+.cap span{display:inline;background:rgba(11,11,11,.8);border-radius:18px;padding:6px 26px;font-size:58px;box-decoration-break:clone;-webkit-box-decoration-break:clone}.cap.large span{font-size:74px}
+.cap em{color:${THEME.keyword};text-decoration:underline;text-decoration-thickness:6px;text-underline-offset:12px}
+.end{background:rgba(26,2,6,.84);color:#fff;text-align:center}.cta{position:absolute;top:760px;left:60px;width:960px;font-size:110px;font-weight:800;line-height:1.3;color:${THEME.gold}}.cta-sub{position:absolute;top:1120px;width:1080px;font-size:48px}
+.brand{left:48px;top:70px}.brand span{background:rgba(11,11,11,.55);color:#fff;border-radius:14px;padding:8px 22px;font-size:34px}`;
+  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=${size.width}, height=${size.height}"><style>${css}</style></head><body>
+<div id="root" data-composition-id="main" data-width="${size.width}" data-height="${size.height}" data-start="0" data-duration="${total}"><div id="stage">
+${clips.join("\n")}
+</div></div><script src="gsap.min.js"></script><script>
+window.__timelines=window.__timelines||{};const tl=gsap.timeline({paused:true});
+${js.join("\n")}
+tl.to({},{duration:0},${total});window.__timelines["main"]=tl;</script></body></html>`;
+  return { html, frames };
+}
+
+/** Writes `<out>/00000.png …` for each segment. */
+export async function renderScenes(segments: Segment[], size: { width: number; height: number }, work: string) {
+  if (!segments.length) return;
+  const nm = path.join(process.cwd(), "node_modules"), dir = path.join(work, "scenes"), out = path.join(dir, "out");
+  mkdirSync(path.join(dir, "fonts"), { recursive: true });
+  mkdirSync(path.join(dir, "assets"), { recursive: true });
+  const local = new Map<string, string>();
+  const bring = (file: string) => {
+    if (!local.has(file)) { const name = `assets/a${local.size}${path.extname(file)}`; copyFileSync(file, path.join(dir, name)); local.set(file, name); }
+    return local.get(file)!;
+  };
+  for (const weight of [500, 700, 800]) for (const set of ["latin", "devanagari"]) {
+    const f = `${FONTS.poppins.pkg}-${set}-${weight}-normal.woff2`;
+    copyFileSync(path.join(nm, "@fontsource", FONTS.poppins.pkg, "files", f), path.join(dir, "fonts", f));
+  }
+  copyFileSync(path.join(nm, "gsap/dist/gsap.min.js"), path.join(dir, "gsap.min.js"));
+  const { html, frames } = sceneHtml(segments.map(s => ({ ...s, assets: s.assets.map(bring), still: s.still && bring(s.still) })), size);
+  writeFileSync(path.join(dir, "index.html"), html);
+  await run(path.join(nm, ".bin/hyperframes"), ["render", dir, "-o", out, "--format", "png-sequence", "--fps", String(FPS), "--workers", "1"], {
+    timeout: config().render.timeoutSec * 1000, maxBuffer: 40 * 1024 * 1024,
+    env: { ...process.env, HYPERFRAMES_FFMPEG_PATH: ffmpegPath(), HYPERFRAMES_FFPROBE_PATH: ffprobePath(), DO_NOT_TRACK: "1", HYPERFRAMES_NO_TELEMETRY: "1" },
+  });
+  const all = readdirSync(out).filter(f => f.endsWith(".png")).sort();
+  if (all.length < frames) throw new Error(`Scene rendering produced ${all.length} of ${frames} frames`);
+  let next = 0;
+  for (const s of segments) {
+    mkdirSync(s.out, { recursive: true });
+    for (let i = 0; i < frameCount(s.clip); i++) renameSync(path.join(out, all[next++]), path.join(s.out, `${String(i).padStart(5, "0")}.png`));
+  }
+}

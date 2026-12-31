@@ -1,4 +1,5 @@
 const nextConfig = {
+  distDir: process.env.NEXT_DIST_DIR || ".next", // tests build elsewhere so a running server is not disturbed
   devIndicators: false,
   serverExternalPackages: ["pg", "pg-boss", "drizzle-orm"],
   async headers() {

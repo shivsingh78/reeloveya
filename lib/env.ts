@@ -34,6 +34,13 @@ export function config(env: Env = process.env) {
       cacheHours: num(env.APIFY_CACHE_HOURS, mode === "live" ? 6 : 0, 168),
       allowed: s("APIFY_ALLOWED_HANDLES").toLowerCase().split(",").map(x => x.trim()).filter(Boolean),
     },
+    aiProvider: s("AI_PROVIDER").toLowerCase(),
+    ollama: {
+      baseUrl: s("OLLAMA_BASE_URL", "http://127.0.0.1:11434"), model: s("OLLAMA_MODEL", "qwen3:4b-instruct"),
+      // Capped below Node's own 300 s response timeout.
+      timeoutSec: num(env.OLLAMA_TIMEOUT_SEC, 180, 290) || 180, numCtx: Math.max(2048, Math.floor(num(env.OLLAMA_NUM_CTX, 4096, 8192))),
+      numThread: Math.floor(num(env.OLLAMA_NUM_THREAD, 0, 64)), // 0 = Ollama decides
+    },
     openai: {
       enabled: flag(env.OPENAI_ENABLED), key: s("OPENAI_API_KEY"),
       analysisModel: s("OPENAI_ANALYSIS_MODEL", "gpt-6-luna"), scriptModel: s("OPENAI_SCRIPT_MODEL", "gpt-5.4-mini"),
@@ -51,10 +58,26 @@ export function config(env: Env = process.env) {
       concurrency: Math.max(1, Math.floor(num(env.RENDER_CONCURRENCY, 1, 2))),
       timeoutSec: num(env.RENDER_TIMEOUT_SECONDS, 600, 3600) || 600,
     },
+    edit: {
+      maxFileBytes: (num(env.EDIT_MAX_FILE_MB, 500, 4000) || 500) * 1024 * 1024,
+      maxDurationSec: num(env.EDIT_MAX_DURATION_SEC, 600, 7200) || 600,
+      maxFiles: Math.max(1, Math.floor(num(env.EDIT_MAX_FILES, 10, 30))),
+      threads: Math.max(1, Math.floor(num(env.EDIT_FFMPEG_THREADS, 4, 64))),
+      // Optional local transcription. Empty means unavailable; nothing is ever downloaded.
+      transcribePython: s("TRANSCRIBE_PYTHON"), transcribeModel: s("TRANSCRIBE_MODEL", "small.en"),
+      transcribeTimeoutSec: num(env.TRANSCRIBE_TIMEOUT_SEC, 900, 3600) || 900,
+    },
     mcpEnabled: flag(env.MCP_ENABLED),
   };
 }
 export type Config = ReturnType<typeof config>;
+
+export type AiChoice = "ollama" | "openai" | "template" | "invalid";
+/** Which writer is selected. Without AI_PROVIDER: OpenAI in live mode, templates in demo mode, as before. */
+export function aiChoice(c: Config = config()): AiChoice {
+  if (!c.aiProvider) return c.mode === "live" ? "openai" : "template";
+  return c.aiProvider === "ollama" || c.aiProvider === "openai" || c.aiProvider === "template" ? c.aiProvider : "invalid";
+}
 
 export type ProviderId = "apify" | "openai" | "sarvam" | "pexels";
 /** Why a paid provider may not be used. Fails closed. */
@@ -80,7 +103,9 @@ export function providerStatuses(c: Config = config()): ProviderStatus[] {
   const apify = paid("apify", "Apify (Instagram data)", "Manual entry and uploads only");
   if (c.mode === "demo" && c.apify.synthetic) Object.assign(apify, { state: "mock", detail: "Synthetic responses. Nothing contacts Apify or Instagram." });
   const openai = paid("openai", "OpenAI (analysis and scripts)", "Template scripts, rule-based analysis");
-  if (c.mode === "demo") Object.assign(openai, { state: "mock", detail: "Demo templates. No AI model is called." });
+  const choice = aiChoice(c);
+  if (choice === "template" && c.mode === "demo") Object.assign(openai, { state: "mock", detail: "Demo templates. No AI model is called." });
+  else if (c.aiProvider && choice !== "openai") Object.assign(openai, { state: "disabled", detail: `Not selected (AI_PROVIDER=${c.aiProvider})` });
   return [apify, openai,
     paid("sarvam", "Sarvam AI (voiceover)", "Upload your own narration, or the video is silent"),
     paid("pexels", "Pexels (stock media)", "Motion graphics and company-owned assets"),

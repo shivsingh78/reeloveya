@@ -1,0 +1,46 @@
+/** Pure timeline arithmetic, shared by planning, revision, rendering and the editor page. */
+import type { Aspect, Clip, Cue, EditMedia, MediaAnalysis } from "./types.ts";
+
+export const FPS = 30;
+const round = (n: number) => Math.round(n * 1000) / 1000;
+export const SIZES: Record<Aspect, { width: number; height: number }> = { "9:16": { width: 540, height: 960 }, "1:1": { width: 540, height: 540 }, "16:9": { width: 960, height: 540 } };
+export const frameCount = (c: Clip) => Math.max(1, Math.round(((c.end - c.start) / (c.speed ?? 1) + (c.tail ?? 0)) * FPS));
+/** Output length: each crossfade overlaps two clips. */
+export const planDuration = (clips: Clip[]) => clips.reduce((n, c) => n + frameCount(c) / FPS - (c.transition.type === "crossfade" ? c.transition.duration : 0), 0);
+
+/** Short caption lines timed from word timestamps. */
+export function cuesFor(a: MediaAnalysis, start: number, end: number): Cue[] {
+  const words = a.transcript.segments.flatMap(s => s.words.length ? s.words : [{ start: s.start, end: s.end, word: s.text }])
+    .filter(w => (w.start + w.end) / 2 >= start && (w.start + w.end) / 2 < end);
+  const cues: Cue[] = [];
+  let line: typeof words = [];
+  const flush = () => {
+    if (!line.length) return;
+    const from = Math.max(start, line[0].start), to = Math.min(end, line.at(-1)!.end + 0.15);
+    const text = line.map(w => w.word).join(" ").slice(0, 90);
+    if (to > from && text) cues.push({ start: round(from), end: round(to), text, words: line.slice(0, 12).map(w => ({ start: round(Math.max(from, w.start)), end: round(Math.min(to, Math.max(w.end, w.start))), word: w.word.slice(0, 60) })) });
+    line = [];
+  };
+  for (const w of words) {
+    const length = [...line, w].map(x => x.word).join(" ").length;
+    // The last word of a sentence stays with its line, so it is not left alone on screen.
+    const closing = /[.?!।]$/.test(w.word) && length <= 44;
+    if (line.length && (w.start - line.at(-1)!.end > 0.5 || (!closing && (length > 34 || line.length >= 6)))) flush();
+    line.push(w);
+    if (/[.?!।]$/.test(w.word)) flush();
+  }
+  flush();
+  // Lines never overlap.
+  cues.forEach((c, i) => { if (cues[i + 1]) c.end = Math.min(c.end, cues[i + 1].start); });
+  return cues.filter(c => c.end - c.start > 0.05);
+}
+
+/** Crop position that keeps the subject centred, as far as the frame allows. */
+export function cropFor(media: EditMedia, analysis: MediaAnalysis, aspect: Aspect, from = 0, to = Infinity): number {
+  const share = (SIZES[aspect].width / SIZES[aspect].height) / (media.probe.width / media.probe.height);
+  if (!analysis.subject || share >= 1) return 0.5;
+  // The face position during this clip, falling back to where it usually is.
+  const here = (analysis.faces ?? []).filter(f => f.t >= from && f.t <= to).map(f => f.cx).sort((a, b) => a - b);
+  const cx = here.length ? here[Math.floor(here.length / 2)] : analysis.subject.cx;
+  return round(Math.min(1, Math.max(0, (cx - share / 2) / (1 - share))));
+}

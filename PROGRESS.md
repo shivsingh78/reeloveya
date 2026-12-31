@@ -1,4 +1,4 @@
-# Progress (2026-12-30)
+# Progress (2026-12-31)
 
 ## Completed and tested (providers mocked)
 - [x] Demo mode with no keys; provider status page; fail-closed config
@@ -6,22 +6,55 @@
 - [x] Script versions; approval voided by any change
 - [x] PostgreSQL + Drizzle migration, JSON import, pg-boss jobs, crash recovery
 - [x] Renders at 10, 15, 30, 60 s, 1080x1920, plus 540p preview; ffprobe validation
+- [x] AI, voice and stock controls browser-tested in live mode against fake providers
+- [x] Ollama writer (local, free): unit tests and browser workflow with a **mocked** model
 - [x] Budget and per-video cost limits; SSRF-safe stock downloads
 - [x] npm audit (production): 0 vulnerabilities (postcss override)
 
+## AI Video Editor
+- [x] Upload, analysis, references, versioned plans, 540p preview (P0)
+- [x] LangGraph workflow with checkpoints; bounded retry, cancel, restart recovery
+- [x] False starts, repeats, fillers, target length, speed, colour, loudness, brand, face-aware crop
+- [x] Feedback revisions with parent versions, compare, restore; approval of one exact version; HD export
+- [x] Tested with real FFmpeg and HyperFrames on generated footage (mocked model and transcriber)
+- [ ] Not done: B-roll, logo images, music, word-highlight captions, project and footage deletion
+- [ ] No visual model. Hindi and Hinglish need a multilingual speech model that is not installed
+
+## Real footage (2026-12-31): 52 s 4K Hinglish talking head, local `small` model
+- [x] Fixed discarded words: `small` looped on 30 s windows, then sampled noise. Now 10 s chunks, loop retry, discard if still looping (189 words, was 0)
+- [x] Fixed blurred padding: OpenCV 5 removed the face detector. Pin `opencv-python-headless<5`
+- [x] Phrases split at measured pauses; target length works inside one continuous take; failed stages rerun on re-analysis
+- [ ] Captions have many spelling errors. A larger model (`large-v3-turbo`, not downloaded) is untested
+- [ ] With no target length, the local model may still drop footage mid-thought
+- [ ] Word captions, callouts, punch-ins, B-roll and clip reuse: only punch-ins and captions seen on real footage
+
+## Two-stage editing upgrade (2026-12-31)
+- [x] Rough cut approval, then composed edit approval; transcript correction; storyboard cards; per-scene revision
+- [x] Real `IMG_7417.MOV`: 14 scenes, 1080x1920 30 fps export, speech within 0.1 ms of the source, 13 of 14 scenes reused on a one-scene change
+- [ ] That run used a **hand-corrected transcript** (from the benchmark's cut list). Raw `small` Hinglish is not publishable
+- [ ] Scene choice is rules over the words. No visual model, no model-written storyboard
+- [ ] Not done: music and sound effects, full-screen graphic cutaways, zoom into cards, automatic detection of a reworded retake
+- [ ] Caption timing after correction is spread over each line (median 0.10 s, 90th percentile 0.27 s from hand timings)
+
+## Live verification (2026-12-30)
+- [x] Apify: one Reel and its owner's profile imported; all four metrics present
+- [x] Sarvam `bulbul:v3`: Hinglish voiceover, 15 s 1080x1920 render with audio
+- [ ] OpenAI: key and models accepted, but the account has no credits, so analysis and scripts are **not verified**
+- [ ] Pexels: no key
+- [x] Ollama `qwen3:4b-instruct` with `OLLAMA_NUM_THREAD=4`: analysis (55 s) and a 30 s script (95 s) on the CPU-only WSL2 laptop. With the default 14 threads it ran at about 0.2 tokens per second and timed out
+
 ## Partial
-- [ ] Apify, OpenAI, Sarvam, Pexels adapters: written from documentation, **never run against the live services**
+- [ ] OpenAI and Pexels adapters: written from documentation, not yet run successfully against the live services
 - [ ] Caption sync is per segment (measured audio), not word level
 - [ ] MCP: tool schemas and service functions only, no server
 - [ ] Monitoring runs only while the app is running
-- [ ] Pexels scene picker and AI buttons in the UI appear only when configured; not browser-tested in that state
 
 ## Blocked
-- [ ] Live integration tests: need credentials, budgets and authorisation
+- [ ] OpenAI credits and a Pexels key; spending limits in `.env.local` are still 0
 - [ ] Meta Instagram API: no adapter
 
 ## Untested / risks
-- OpenAI usage field names (`usage.input_tokens`, `output_tokens`) were not confirmed in the docs read; missing usage is billed at the worst case
+- Cached-input discounts are ignored, so the OpenAI ledger errs high; output cap is 8,000 tokens including reasoning
 - Model prices are list prices checked 2026-12-30; the ledger is an estimate
 - One app process assumed (rate limits and import tracking are in memory)
 - Apify actors scrape public pages; Instagram's terms restrict this (management decision)

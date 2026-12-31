@@ -8,6 +8,13 @@
       "when": 1798622642311,
       "tag": "0000_legal_sister_grimm",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1798635394636,
+      "tag": "0001_video_editor",
+      "breakpoints": true
     }
   ]
 }

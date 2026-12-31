@@ -26,7 +26,7 @@ export function assertHost(req: Request) {
 }
 
 /** Demo mode is open until the first account exists. Live mode always needs a signed-in user. */
-export async function authorize(req: Request, role: Role = "editor"): Promise<Principal & { open?: boolean }> {
+export async function authorize(req: Request, role: Role = "editor", maxBytes = 55 * 1024 * 1024): Promise<Principal & { open?: boolean }> {
   assertHost(req);
   const user = await readSession(cookieValue(req.headers.get("cookie")));
   const open = config().mode === "demo" && !user && !(await repo.read()).users.length;
@@ -34,7 +34,7 @@ export async function authorize(req: Request, role: Role = "editor"): Promise<Pr
   if (!who) throw new AppError("Sign in to continue", 401);
   if (role === "approver" && who.role !== "approver") throw new AppError("Only an approver can do this", 403);
   if (req.method !== "GET") rateLimit(`write:${who.id}`, 90);
-  if (Number(req.headers.get("content-length") ?? 0) > 55 * 1024 * 1024) throw new AppError("Upload is too large", 413);
+  if (Number(req.headers.get("content-length") ?? 0) > maxBytes) throw new AppError("Upload is too large", 413);
   return who;
 }
 export const guarded = (req: Request, role: Role, fn: (who: Principal) => Promise<unknown> | unknown) =>

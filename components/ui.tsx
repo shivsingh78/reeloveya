@@ -3,9 +3,10 @@ import { useCallback, useEffect, useState } from "react";
 import type { Asset, Audit, AiCall, Database, ScriptStatus, RenderStatus } from "@/lib/types";
 import type { ProviderStatus } from "@/lib/env";
 
-export type State = Omit<Database, "spend" | "users" | "aiCalls" | "audit" | "snapshots" | "assets"> & {
+export type State = Omit<Database, "spend" | "users" | "aiCalls" | "audit" | "snapshots" | "assets" | "editProjects" | "editMedia" | "editAnalyses" | "editReferences" | "editPlans" | "editJobs"> & {
   assets: Omit<Asset, "cacheKey">[]; audit: Audit[]; snapshotCounts: Record<string, number>;
   demoProfiles: string[]; providers: ProviderStatus[]; mode: "demo" | "live";
+  ai: { selected: "ollama" | "openai" | "template" | "invalid"; model: string; ready: boolean; detail: string };
   me: { email: string; role: "editor" | "approver"; open?: boolean };
   costs: { month: number; budget: number; maxVideo: number; byProvider: Record<string, number>; aiCalls: AiCall[] };
   apify: { mode: "off" | "synthetic" | "live"; problem: string; maxPosts: number; maxImportUsd: number; monthlyUsd: number; monthSpentUsd: number };
@@ -52,6 +53,8 @@ const tones: Record<string, string> = {
 export const Badge = ({ tone, children }: { tone?: ScriptStatus | RenderStatus | "demo"; children: React.ReactNode }) => (
   <span className={`inline-block whitespace-nowrap rounded-full border px-2 py-0.5 text-xs ${tones[tone ?? ""] ?? "border-line text-mute"}`}>{children}</span>
 );
+export const generatedBy = (source: "ollama" | "openai" | "template", model: string | undefined, ms: number, usd: number) =>
+  `${source === "template" ? "Template, no AI model" : source === "ollama" ? `Ollama ${model}, on this computer` : `OpenAI ${model}`}. ${ms < 100 ? "Under 0.1" : (ms / 1000).toFixed(1)} s. External API cost $${usd.toFixed(usd ? 4 : 2)}.`;
 export const Alert = ({ children }: { children?: React.ReactNode }) => children
   ? <p role="alert" className="rounded-lg border border-rose-900 bg-rose-950/40 px-3 py-2 text-sm text-rose-200">{children}</p> : null;
 export const Empty = ({ children }: { children: React.ReactNode }) => <div className="card text-sm text-mute">{children}</div>;

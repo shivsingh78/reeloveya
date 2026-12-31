@@ -72,6 +72,7 @@ test("OpenAI adapter: request shape, rate limit retry, refusal, truncation, bad 
   await fail(() => reply({ status: "incomplete" }), /incomplete/);
   await fail(() => reply({}, 401), /rejected the API key/);
   await fail(() => reply({}, 429), /rate limit/);
+  await fail(() => reply({ error: { type: "insufficient_quota" } }, 429), /no credits/);
   await fail(() => Promise.reject(new Error("abort")), /in time/);
 });
 

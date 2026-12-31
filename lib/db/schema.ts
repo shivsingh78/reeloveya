@@ -23,6 +23,21 @@ export const costLedger = table("cost_ledger");
 export const aiCalls = table("ai_calls");
 export const activity = table("activity");
 
+export const editProjects = table("edit_projects"); // parent_id is the owner
+// Everything else in the editor belongs to a project and is removed with it.
+const owned = (name: string) => pgTable(name, {
+  id: text("id").primaryKey(),
+  seq: bigserial("seq", { mode: "number" }),
+  parentId: text("parent_id").notNull().references(() => editProjects.id, { onDelete: "cascade" }),
+  status: text("status"),
+  data: jsonb("data").notNull(),
+}, t => [index(`${name}_parent_idx`).on(t.parentId)]);
+export const editMedia = owned("edit_media");
+export const editAnalyses = owned("edit_analyses");
+export const editReferences = owned("edit_references");
+export const editPlans = owned("edit_plans");
+export const editJobs = owned("edit_jobs");
+
 export const scriptVersions = pgTable("script_versions", {
   scriptId: text("script_id").notNull(),
   version: integer("version").notNull(),

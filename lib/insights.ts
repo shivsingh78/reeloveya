@@ -48,7 +48,7 @@ export async function analyzeInsight(id: string, llm?: LlmProvider) {
   return repo.update(d => {
     const target = d.insights.find(x => x.id === id);
     if (!target) throw new AppError("Post not found", 404);
-    target.analysis = { ...result.value, model: result.model, promptVersion: result.promptVersion };
+    target.analysis = { ...result.value, model: result.model, promptVersion: result.promptVersion, source: result.source, ms: result.ms };
     return target;
   });
 }

@@ -17,6 +17,11 @@ export function openaiProvider(key: string, timeoutSec = 60, fetcher: typeof fet
           // The request may have reached the model, so do not send it again; count it as billable.
           throw new LlmError("OpenAI did not respond in time", true, false);
         }
+        if (res.status === 429) {
+          // Same status as a rate limit, but waiting will not help.
+          const code = ((await res.clone().json().catch(() => null)) as any)?.error?.type;
+          if (code === "insufficient_quota") throw new LlmError("The OpenAI account has no credits left. Add credits in OpenAI billing.");
+        }
         if (res.status !== 429 && res.status < 500) break;
         if (attempt < 2) await sleep(800 * 2 ** attempt);
       }

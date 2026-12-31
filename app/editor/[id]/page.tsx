@@ -1,0 +1,376 @@
+"use client";
+import Link from "next/link";
+import { useParams } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Alert, api, Badge, Label, Loading, Title } from "@/components/ui";
+import { planDuration } from "@/lib/edit/timeline";
+import type { EditJob, EditMedia, EditPlan, EditProject, EditReference, MediaAnalysis } from "@/lib/edit/types";
+
+interface Detail {
+  project: EditProject; media: Omit<EditMedia, "file">[];
+  analyses: (Omit<MediaAnalysis, "frames"> & { frames: { t: number }[] })[];
+  references: EditReference[]; plans: EditPlan[]; jobs: EditJob[];
+  observations: { id: string; topic: string; analysed: boolean }[];
+  capabilities: Record<"transcription" | "visual", { available: boolean; detail: string }>;
+  limits: { maxFileMb: number; maxDurationSec: number; maxFiles: number };
+}
+interface Flow { status: "idle" | "working" | "awaiting_approval" | "paused" | "cancelled" | "exported"; step?: string; version?: number; error?: string; progress?: string; stage?: "rough" | "edit" }
+const secs = (n: number) => `${n.toFixed(1)} s`;
+const STEPS: Record<string, string> = { analyze: "Analysing the footage", plan: "Planning the rough cut", compose: "Composing scenes from the approved rough cut", render: "Rendering the preview", revise: "Applying your changes", exportHD: "Rendering the final video" };
+
+export default function Workspace() {
+  const { id } = useParams<{ id: string }>();
+  const base = `/api/edit/projects/${id}`;
+  const [data, setData] = useState<Detail>();
+  const [flow, setFlow] = useState<Flow>();
+  const [msg, setMsg] = useState("");
+  const [upload, setUpload] = useState<{ name: string; percent: number }>();
+  const [rights, setRights] = useState(false);
+  const [feedback, setFeedback] = useState("");
+  const [version, setVersion] = useState<number>();
+  const [compare, setCompare] = useState<number>();
+  const [selected, setSelected] = useState("");
+  const [pending, setPending] = useState(false);
+  const [lines, setLines] = useState<Record<number, string>>({});
+  const [sceneNote, setSceneNote] = useState("");
+  const player = useRef<HTMLVideoElement>(null);
+
+  const reload = useCallback(async () => {
+    try {
+      const f = await api<Flow>(`${base}/workflow`);
+      setData(await api<Detail>(base));
+      setFlow(f);
+    } catch (e: any) { setMsg(e.message); }
+  }, [base]);
+  useEffect(() => { reload(); }, [reload]);
+  const working = flow?.status === "working" || data?.jobs.some(j => j.status === "queued" || j.status === "running");
+  useEffect(() => { if (!working) return; const t = setInterval(reload, 1500); return () => clearInterval(t); }, [working, reload]);
+  const newest = data?.plans[0]?.version;
+  useEffect(() => { setVersion(newest); setSelected(""); setLines({}); }, [newest]); // a new version is shown when it arrives
+
+  if (!data || !flow) return msg ? <Alert>{msg}</Alert> : <Loading />;
+  const raw = data.media.filter(m => m.role === "raw");
+  const plan = data.plans.find(p => p.version === version);
+  const done = (kind: "preview" | "export", v?: number) => data.jobs.find(j => j.kind === kind && j.planVersion === v && j.status === "completed");
+  const preview = done("preview", version), exported = done("export", version);
+  const fileUrl = (j: EditJob) => `${base}/jobs/${j.id}/file`;
+  const latest = version === newest;
+  const approved = data.project.approval?.version;
+  const rough = plan?.stage === "rough";
+  const spoken = (plan?.clips ?? []).flatMap(c => c.captions.map(q => ({ mediaId: c.mediaId, start: q.start, end: q.end, text: q.text })));
+  const roughVersions = data.plans.filter(p => p.stage === "rough");
+  const assetName = (id: string) => data.media.find(m => m.id === id)?.name ?? "removed file";
+  const label = (v: number) => `Version ${v}${data.plans.find(p => p.version === v)?.stage === "rough" ? " (rough cut)" : ""}`;
+  const ready = !working && flow.status !== "paused";
+
+  async function act(fn: () => Promise<unknown>) {
+    setMsg(""); setPending(true);
+    try { await fn(); return true; } catch (e: any) { setMsg(e.message); return false; }
+    finally { await reload(); setPending(false); }
+  }
+  const workflow = (body: object) => act(async () => setFlow(await api<Flow>(`${base}/workflow`, { method: "POST", body })));
+  const change = (text: string) => workflow({ action: "changes", feedback: text, version: newest });
+  const addRef = (body: object) => act(() => api(`${base}/references`, { method: "POST", body }));
+  const submit = (fn: (values: Record<string, string>, form: HTMLFormElement) => unknown) => (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    fn(Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>, e.currentTarget);
+  };
+
+  // XMLHttpRequest, because fetch cannot report upload progress.
+  const send = (file: File, role: "raw" | "reference" | "broll") => new Promise<void>((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open("POST", `/api/edit/upload/${id}?${new URLSearchParams({ name: file.name, role, rights: "yes" })}`);
+    x.setRequestHeader("x-reeloveya-upload", "1");
+    x.upload.onprogress = e => e.lengthComputable && setUpload({ name: file.name, percent: Math.round((e.loaded / e.total) * 100) });
+    x.onload = () => { if (x.status < 300) return resolve(); let why = `Upload failed (${x.status})`; try { why = JSON.parse(x.responseText).error || why; } catch {} reject(new Error(`${file.name}: ${why}`)); };
+    x.onerror = () => reject(new Error(`${file.name}: the connection was lost`));
+    x.send(file);
+  });
+  const pick = (role: "raw" | "reference" | "broll") => async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = [...(e.target.files ?? [])]; e.target.value = "";
+    await act(async () => { try { for (const f of files) { setUpload({ name: f.name, percent: 0 }); await send(f, role); await reload(); } } finally { setUpload(undefined); } });
+  };
+  const fileInput = (role: "raw" | "reference" | "broll", label: string) => (
+    <Label text={label}><input type="file" className="field" accept={`.mp4,.mov,.webm,video/mp4,video/quicktime,video/webm${role === "broll" ? ",.png,.jpg,.jpeg" : ""}`} multiple disabled={!rights || pending} onChange={pick(role)} /></Label>
+  );
+
+  // Where each clip sits in the finished video.
+  let at = 0;
+  const placed = (plan?.clips ?? []).map((c, i) => {
+    if (i && c.transition.type === "crossfade") at -= c.transition.duration;
+    const length = planDuration([{ ...c, transition: { type: "cut", duration: 0 } }]);
+    const item = { c, i, from: at, length };
+    at += length;
+    return item;
+  });
+  const total = plan ? planDuration(plan.clips) : 0;
+  const clip = placed.find(p => p.c.id === selected);
+  const num = (c: { id: string }) => c.id.slice(1);
+  const canChange = ready && latest && !pending;
+
+  const footage = (
+    <section className="card space-y-3">
+      <h2 className="font-medium">Raw footage</h2>
+      <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={rights} onChange={e => setRights(e.target.checked)} />I have the right to use the videos I upload.</label>
+      {fileInput("raw", `MP4, MOV or WebM, up to ${data.limits.maxFileMb} MB and ${Math.round(data.limits.maxDurationSec / 60)} minutes each`)}
+      {upload && <div role="status" className="text-sm"><progress className="w-full" max={100} value={upload.percent} /><p className="text-mute">{upload.percent < 100 ? `Uploading ${upload.name}, ${upload.percent}%` : `Checking ${upload.name}…`}</p></div>}
+      <ul className="space-y-1 text-sm">
+        {raw.map(m => <li key={m.id} className="break-words"><a className="underline" href={`${base}/media/${m.id}`} target="_blank" rel="noreferrer">{m.name}</a> <span className="text-mute">{secs(m.probe.duration)}, {m.probe.width}×{m.probe.height}, {(m.sizeBytes / 1e6).toFixed(1)} MB</span></li>)}
+      </ul>
+    </section>
+  );
+
+  return (
+    <>
+      <Title title={data.project.name} sub={`${data.project.aspect} edit. Originals are kept unchanged; every change is a new version.`}>
+        <Link href="/editor" className="btn">All projects</Link>
+      </Title>
+      <div className="mb-3"><Alert>{msg}</Alert></div>
+
+      {working && (
+        <div role="status" className="card mb-4 flex flex-wrap items-center justify-between gap-3 text-sm">
+          <p><span className="text-amber-300">{STEPS[flow.step ?? ""] ?? "Working"}</span> <span className="text-mute">{flow.progress}</span></p>
+          <button className="btn" disabled={pending} onClick={() => workflow({ action: "cancel" })}>Cancel</button>
+        </div>
+      )}
+      {flow.status === "paused" && (
+        <div className="card mb-4 space-y-2">
+          <Alert>{STEPS[flow.step ?? ""] ?? "A step"} failed. {flow.error} Your footage and earlier versions are unchanged.</Alert>
+          <div className="flex gap-2"><button className="btn btn-primary" disabled={pending} onClick={() => workflow({ action: "retry" })}>Retry</button><button className="btn" disabled={pending} onClick={() => workflow({ action: "cancel" })}>Stop</button></div>
+        </div>
+      )}
+      {flow.status !== "paused" && flow.error && <div className="mb-3"><Alert>{flow.error}</Alert></div>}
+
+      {!plan && (
+        <div className="grid gap-4 lg:grid-cols-2">
+          {footage}
+          <section className="card space-y-3">
+            <h2 className="font-medium">What should this video do?</h2>
+            <form className="space-y-3" onSubmit={submit(v => act(async () => {
+              await api(base, { method: "PATCH", body: v });
+              setFlow(await api<Flow>(`${base}/workflow`, { method: "POST", body: { action: "start" } }));
+            }))}>
+              <Label text="About the business and the audience"><textarea name="context" className="field" rows={2} maxLength={600} defaultValue={data.project.context} /></Label>
+              <Label text="Editing instructions"><textarea name="instructions" className="field" rows={2} maxLength={600} defaultValue={data.project.instructions} placeholder="Fast pace, big captions at the bottom" /></Label>
+              <div className="grid grid-cols-2 gap-3">
+                <Label text="Target length in seconds"><input name="targetSec" type="number" min={5} max={600} className="field" defaultValue={data.project.targetSec} placeholder="Keep all" /></Label>
+                <Label text="Brand name on screen"><input name="brand" maxLength={40} className="field" defaultValue={data.project.brand} placeholder="None" /></Label>
+              </div>
+              <button className="btn btn-primary w-full" disabled={pending || working || !raw.length}>Edit my video</button>
+            </form>
+          </section>
+        </div>
+      )}
+
+      {plan && (
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
+          <section className="card min-w-0 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-medium">Version {plan.version}{plan.stage && <span className="ml-2"><Badge>{rough ? "Step 1 of 2: rough cut" : "Step 2 of 2: full edit"}</Badge></span>}{(approved === plan.version || data.project.roughApproval?.version === plan.version) && <span className="ml-2"><Badge tone="completed">approved</Badge></span>}</h2>
+              {data.plans.length > 1 && <Label text="Compare with"><select className="field w-auto" value={compare ?? ""} onChange={e => setCompare(Number(e.target.value) || undefined)}>
+                <option value="">Nothing</option>{data.plans.filter(p => p.version !== plan.version).map(p => <option key={p.id} value={p.version}>{label(p.version)}</option>)}
+              </select></Label>}
+            </div>
+            {!rough && roughVersions.length > 0 && !compare && <button className="btn" onClick={() => setCompare(roughVersions[0].version)}>Before and after: show the rough cut beside it</button>}
+            <div className={`grid gap-3 ${compare ? "sm:grid-cols-2" : ""}`}>
+              {[plan.version, ...(compare && compare !== plan.version ? [compare] : [])].map((v, i) => {
+                const j = done("preview", v);
+                return (
+                  <figure key={v}>
+                    <div className="flex h-[min(70vh,34rem)] items-center justify-center overflow-hidden rounded-lg bg-black">
+                      {j ? <video key={j.id} ref={i ? undefined : player} controls playsInline preload="metadata" className="h-full w-full" aria-label={i ? "Compared preview" : "Edited preview"} src={fileUrl(j)} />
+                        : <p className="px-4 text-center text-sm text-mute">{working ? "Rendering…" : "No preview for this version"}</p>}
+                    </div>
+                    <figcaption className="mt-1 text-xs text-mute">Version {v}{j?.info && `, ${j.info.width}×${j.info.height} preview, ${secs(j.info.duration)}`}{j?.info?.warnings?.map(w => <span key={w} className="ml-2 text-amber-300">{w}</span>)}</figcaption>
+                  </figure>
+                );
+              })}
+            </div>
+            {!preview && !working && <button className="btn" disabled={pending} onClick={() => act(() => api(`${base}/previews`, { method: "POST", body: { planVersion: version } }))}>Render this preview</button>}
+
+            <div>
+              <h3 className="mb-1 text-sm font-medium">Timeline <span className="font-normal text-mute">{secs(total)}, {plan.clips.length} clips</span></h3>
+              <ol className="flex gap-0.5 overflow-x-auto pb-1" aria-label="Timeline">
+                {placed.map(({ c, from, length }) => (
+                  <li key={c.id} style={{ flexGrow: length, flexBasis: 0 }} className="min-w-16">
+                    <button aria-pressed={selected === c.id} title={c.captions.map(q => q.text).join(" ")} onClick={() => { setSelected(c.id); if (player.current) player.current.currentTime = from + 0.05; }}
+                      className={`h-16 w-full overflow-hidden rounded-md border px-1.5 py-1 text-left text-xs ${selected === c.id ? "border-indigo bg-indigo/25" : "border-line bg-raise hover:border-mute"}`}>
+                      <span className="block truncate font-medium">{c.scene ? "Scene" : "Clip"} {num(c)}</span>
+                      <span className="block truncate tabular-nums text-mute">{secs(length)}</span>
+                      <span className="block truncate text-mute">{[c.scene && c.scene.template !== "talk" && c.scene.template, c.zoom !== "none" && `${c.zoom} zoom`, c.callout && `“${c.callout.text}”`, c.broll && "B-roll", c.speed && `${c.speed}x`, c.transition.type !== "cut" && c.transition.type].filter(Boolean).join(", ")}</span>
+                    </button>
+                  </li>
+                ))}
+              </ol>
+              {clip && (
+                <div className="mt-2 space-y-2 rounded-lg border border-line p-3 text-sm">
+                  <p className="text-mute"><span className="text-fg">Clip {num(clip.c)}</span> from {data.media.find(m => m.id === clip.c.mediaId)?.name}, {secs(clip.c.start)} to {secs(clip.c.end)}, {clip.c.framing === "fit" ? "whole picture" : "cropped"}</p>
+                  {clip.c.captions.length > 0 && <p className="text-mute">{clip.c.captions.map(q => q.text).join(" ")}</p>}
+                  <div className="flex flex-wrap gap-2">
+                    <button className="btn" disabled={!canChange || plan.clips.length < 2} onClick={() => change(`remove clip ${num(clip.c)}`)}>Remove</button>
+                    <button className="btn" disabled={!canChange || clip.i === 0} onClick={() => change(`move clip ${num(clip.c)} to position ${clip.i}`)}>Move earlier</button>
+                    <button className="btn" disabled={!canChange || clip.i === plan.clips.length - 1} onClick={() => change(`move clip ${num(clip.c)} to position ${clip.i + 2}`)}>Move later</button>
+                    <button className="btn" disabled={!canChange} onClick={() => change(`${clip.c.zoom === "none" ? "add" : "no"} zoom on clip ${num(clip.c)}`)}>{clip.c.zoom === "none" ? "Zoom in" : "No zoom"}</button>
+                    <button className="btn" disabled={!canChange || clip.length < 1.5} onClick={() => change(`cut from ${(clip.from + clip.length - 0.5).toFixed(2)} to ${(clip.from + clip.length).toFixed(2)} seconds`)}>Trim 0.5 s off the end</button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+
+          <div className="min-w-0 space-y-4">
+            <section className="card space-y-3">
+              <h2 className="font-medium">What should change?</h2>
+              <form onSubmit={submit(() => { change(feedback).then(ok => ok && setFeedback("")); })} className="space-y-2">
+                <textarea className="field" rows={3} maxLength={600} aria-label="Feedback on this version" value={feedback} onChange={e => setFeedback(e.target.value)} placeholder={rough ? "Cut the first 4 seconds, remove clip 2, make it 30 seconds" : "Captions bigger, keep speaker full screen in scene 5, hook \"…\""} />
+                <button className="btn btn-primary w-full" disabled={!canChange || feedback.trim().length < 3}>Apply changes</button>
+              </form>
+              {!latest && <p className="text-xs text-amber-300">You are viewing an older version. Changes apply to the latest one. <button className="underline" disabled={!ready || pending} onClick={() => change(`go back to version ${version}`)}>Restore this version</button></p>}
+            </section>
+
+            <section className="card space-y-3">
+              <h2 className="font-medium">{rough ? "Approval 1: the rough cut" : "Approval 2: the edit"}</h2>
+              <button className={`btn w-full ${rough ? "btn-primary" : ""}`} disabled={!canChange || !preview || !!exported || Object.keys(lines).length > 0} onClick={() => workflow({ action: "approve", version })}>{rough ? "Approve rough cut and build the edit" : exported ? "Exported" : "Approve and export in HD"}</button>
+              {Object.keys(lines).length > 0 && <p className="text-xs text-amber-300">Save your transcript corrections first.</p>}
+              {exported ? <a className="btn btn-primary w-full" href={`${fileUrl(exported)}?download=1`}>Download {exported.info?.width}×{exported.info?.height} video</a>
+                : <p className="text-xs text-mute">{rough ? "Check the cuts, framing and words. Captions, graphics and layouts are added after you approve." : "Watch the preview first. Only the version you approve is exported; any later change needs a new approval."}</p>}
+              {preview && <a className="btn w-full" href={`${fileUrl(preview)}?download=1`}>Download preview</a>}
+            </section>
+
+            <section className="card space-y-2">
+              <h2 className="font-medium">History</h2>
+              <ol className="max-h-72 space-y-1 overflow-y-auto text-sm">
+                {data.plans.map(p => (
+                  <li key={p.id}>
+                    <button onClick={() => { setVersion(p.version); setSelected(""); }} aria-pressed={p.version === version} className={`w-full rounded-md border px-2 py-1.5 text-left ${p.version === version ? "border-indigo" : "border-line hover:border-mute"}`}>
+                      <span className="font-medium">Version {p.version}</span> <span className="text-xs text-mute">{p.parentVersion ? `from ${p.parentVersion}` : p.planner.source === "ollama" ? "local model" : "rules"}</span>
+                      <span className="block break-words text-xs text-mute">{p.changes?.join(". ") || p.planner.note}</span>
+                    </button>
+                  </li>
+                ))}
+              </ol>
+            </section>
+          </div>
+        </div>
+      )}
+
+      {plan && rough && spoken.length > 0 && (
+        <section className="card mt-4 space-y-3">
+          <h2 className="font-medium">Transcript <span className="text-sm font-normal text-mute">correct the words before they become captions; empty a line to cut that part</span></h2>
+          <ol className="max-h-96 space-y-1 overflow-y-auto">
+            {spoken.map((q, i) => (
+              <li key={`${plan.id}-${i}`} className="flex items-center gap-2 text-sm">
+                <button className="w-16 shrink-0 text-left tabular-nums text-mute underline" title="Play from here" onClick={() => {
+                  const hit = placed.find(p => p.c.mediaId === q.mediaId && q.start >= p.c.start - 0.05 && q.start < p.c.end);
+                  if (player.current && hit) { player.current.currentTime = hit.from + q.start - hit.c.start; player.current.play(); }
+                }}>{secs(q.start)}</button>
+                <input className="field" aria-label={`Words at ${secs(q.start)}`} maxLength={300} value={lines[i] ?? q.text} disabled={!canChange} onChange={e => setLines(x => ({ ...x, [i]: e.target.value }))} />
+              </li>
+            ))}
+          </ol>
+          <button className="btn btn-primary" disabled={!canChange || !Object.keys(lines).length} onClick={() => workflow({ action: "transcript", version: newest, lines: spoken.map((q, i) => ({ ...q, text: lines[i] ?? q.text })) })}>Save corrections</button>
+        </section>
+      )}
+
+      {plan && plan.stage === "edit" && (
+        <section className="card mt-4 space-y-3">
+          <h2 className="font-medium">Storyboard <span className="text-sm font-normal text-mute">{plan.clips.length} scenes</span></h2>
+          <ol className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {placed.map(({ c, from, length }) => (
+              <li key={c.id} className={`space-y-1 rounded-lg border p-3 text-sm ${selected === c.id ? "border-indigo" : "border-line"}`}>
+                <button className="w-full text-left" aria-pressed={selected === c.id} onClick={() => { setSelected(c.id); setSceneNote(""); if (player.current) player.current.currentTime = from + Math.min(1, length / 2); }}>
+                  <span className="font-medium">Scene {num(c)}</span> <span className="tabular-nums text-mute">{secs(from)}, {secs(length)}</span>
+                  <span className="block">{c.scene?.template ?? "talk"}, {c.scene?.layout === "split" ? "split screen" : c.scene?.layout === "card" ? "graphic only" : "speaker full screen"}{c.scene?.title ? `: ${c.scene.title}` : ""}</span>
+                </button>
+                <p className="break-words text-mute">{c.captions.map(q => q.text).join(" ")}</p>
+                <p className="text-xs text-mute">{c.scene?.reason}{c.scene?.assets?.length ? `. Pictures: ${c.scene.assets.map(assetName).join(", ")}` : ""}{c.tail ? `. End card: ${plan.cta?.title}` : ""}</p>
+                {selected === c.id && (
+                  <form className="flex gap-2" onSubmit={submit(() => change(`scene ${num(c)}: ${sceneNote}`))}>
+                    <input className="field" aria-label={`Change scene ${num(c)}`} maxLength={500} placeholder="keep speaker full screen" value={sceneNote} onChange={e => setSceneNote(e.target.value)} />
+                    <button className="btn" disabled={!canChange || sceneNote.trim().length < 3}>Apply</button>
+                  </form>
+                )}
+                {selected === c.id && <div className="flex flex-wrap gap-2">
+                  <button className="btn" disabled={!canChange} onClick={() => change(`add a visual to scene ${num(c)}`)}>Add visual</button>
+                  <button className="btn" disabled={!canChange || c.scene?.template === "talk"} onClick={() => change(`remove the visual from scene ${num(c)}`)}>Remove visual</button>
+                </div>}
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+
+      {plan && (
+        <details className="card mt-4" open={rough}>
+          <summary className="cursor-pointer font-medium">What was removed, and limits of this edit</summary>
+          <ul className="mt-2 space-y-1 text-sm text-mute">{plan.removed.map((r, i) => <li key={i} className="tabular-nums">{secs(r.start)} to {secs(r.end)}: {r.reason}</li>)}</ul>
+          <ul className="mt-2 list-disc pl-5 text-xs text-amber-300">{plan.limitations.map(l => <li key={l}>{l}</li>)}</ul>
+          <button className="btn mt-3" disabled={!ready || pending} onClick={() => workflow({ action: "start" })}>Plan again from the footage</button>
+        </details>
+      )}
+
+      {plan && <div className="mt-4">{footage}</div>}
+
+      <details className="card mt-4">
+        <summary className="cursor-pointer font-medium">B-roll <span className="text-sm font-normal text-mute">(optional, your own or licensed, {data.media.filter(m => m.role === "broll").length})</span></summary>
+        <div className="mt-3 space-y-2">
+          {fileInput("broll", "Videos or pictures you own or have licensed. Name each file after what it shows, such as packaging.jpg")}
+          {!rights && <p className="text-xs text-mute">Tick the rights box under Raw footage to upload.</p>}
+          <ul className="space-y-1 text-sm">{data.media.filter(m => m.role === "broll").map(m => <li key={m.id} className="break-words">{m.name}</li>)}</ul>
+          <p className="text-xs text-mute">It is placed when a word in the file name is spoken, or ask for it: add b-roll &quot;packaging&quot; to clip 2.</p>
+        </div>
+      </details>
+
+      <details className="card mt-4">
+        <summary className="cursor-pointer font-medium">Footage analysis</summary>
+        <p className="mt-2 text-xs text-mute">Transcription: {data.capabilities.transcription.detail}. {data.capabilities.visual.detail}</p>
+        {data.analyses.map(a => {
+          const m = data.media.find(x => x.id === a.mediaId);
+          return m && (
+            <div key={a.id} className="mt-3 text-sm">
+              <p className="break-words font-medium">{m.name}{m.role === "reference" && " (reference)"}</p>
+              <p className={a.transcript.status === "unreliable" ? "text-amber-300" : "text-mute"}>{a.scenes.length} scene changes, {a.silences.length} silent stretches{a.subject ? ", face found" : ""}. Transcript: {a.transcript.detail}</p>
+              <div className="my-2 flex gap-2 overflow-x-auto">{a.frames.map((f, i) => <img key={i} className="h-24 rounded border border-line" alt={`Frame of ${m.name} at ${secs(f.t)}`} src={`${base}/media/${m.id}?frame=${i}`} />)}</div>
+              {a.transcript.segments.map(s => <p key={s.start}><span className="tabular-nums text-mute">{secs(s.start)}</span> {s.text}</p>)}
+            </div>
+          );
+        })}
+      </details>
+
+      <details className="card mt-4">
+        <summary className="cursor-pointer font-medium">Reference style <span className="text-sm font-normal text-mute">(optional, {data.references.length})</span></summary>
+        <div className="mt-3 space-y-3">
+          <form className="flex gap-2" onSubmit={submit((v, f) => addRef({ description: v.description }).then(ok => ok && f.reset()))}>
+            <input name="description" className="field" aria-label="Describe the editing style" placeholder="Fast pace, crossfades, big captions at the bottom" required />
+            <button className="btn" disabled={pending}>Add</button>
+          </form>
+          <form className="flex gap-2" onSubmit={submit((v, f) => addRef({ url: v.url }).then(ok => ok && f.reset()))}>
+            <input name="url" className="field" aria-label="Reference link" placeholder="Reference link (stored, not downloaded)" required />
+            <button className="btn" disabled={pending}>Add</button>
+          </form>
+          {data.observations.length > 0 && (
+            <form className="flex gap-2" onSubmit={submit(v => addRef({ insightId: v.insightId }))}>
+              <select name="insightId" className="field" aria-label="Saved observation" required>
+                <option value="">A saved observation…</option>
+                {data.observations.map(o => <option key={o.id} value={o.id}>{o.topic}{o.analysed ? "" : " (not analysed)"}</option>)}
+              </select>
+              <button className="btn" disabled={pending}>Add</button>
+            </form>
+          )}
+          {fileInput("reference", "A reference video you may use (measured, never copied into your edit)")}
+          {!rights && <p className="text-xs text-mute">Tick the rights box under Raw footage to upload.</p>}
+          <ul className="space-y-2 text-sm">
+            {data.references.map(r => (
+              <li key={r.id} className="rounded-lg border border-line p-2">
+                <div className="flex items-start justify-between gap-2"><span className="min-w-0 break-words">{r.label}</span>
+                  <span className="flex gap-2"><Badge>{r.kind}: {r.status}</Badge><button className="text-xs text-mute underline" onClick={() => act(() => api(`${base}/references?ref=${r.id}`, { method: "DELETE" }))}>Remove</button></span></div>
+                {Object.keys(r.characteristics).length > 0 && <p className="mt-1 text-xs text-mute">{Object.entries(r.characteristics).map(([k, v]) => `${k}: ${v}`).join(", ")}</p>}
+                {r.limitations.map(l => <p key={l} className="mt-1 text-xs text-amber-300">{l}</p>)}
+              </li>
+            ))}
+          </ul>
+        </div>
+      </details>
+    </>
+  );
+}

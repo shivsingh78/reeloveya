@@ -10,7 +10,7 @@ const shots = process.env.SHOTS || path.join(data, "shots");
 mkdirSync(shots, { recursive: true });
 // Explicit values beat any .env file, so no real provider can be reached.
 const serverEnv = {
-  ...process.env, REELOVEYA_DATA_DIR: data, APP_MODE: "demo", APP_URL: base, DATABASE_URL: process.env.E2E_DATABASE_URL || "", AUTH_SECRET: "",
+  ...process.env, REELOVEYA_DATA_DIR: data, APP_MODE: "demo", AI_PROVIDER: "", APP_URL: base, DATABASE_URL: process.env.E2E_DATABASE_URL || "", AUTH_SECRET: "",
   APIFY_ENABLED: "false", APIFY_SYNTHETIC: "true", APIFY_API_TOKEN: "leak-canary-token", APIFY_MIN_INTERVAL_SEC: "0", APIFY_CACHE_HOURS: "0",
   OPENAI_ENABLED: "false", OPENAI_API_KEY: "", SARVAM_ENABLED: "false", SARVAM_API_KEY: "", PEXELS_ENABLED: "false", PEXELS_API_KEY: "", MONTHLY_API_BUDGET_USD: "0",
 };

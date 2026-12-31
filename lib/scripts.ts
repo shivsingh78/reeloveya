@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { AppError, log, newId, now, repo } from "./store.ts";
-import { config } from "./env.ts";
+import { aiChoice, config } from "./env.ts";
 import { demoScriptProvider } from "./providers/demo-script.ts";
 import { assertAi, runTask } from "./ai/service.ts";
 import { data as block } from "./ai/prompts.ts";
@@ -41,6 +41,13 @@ export function validateContent(c: any): ScriptContent {
 /** Lines written by other people, which generated scripts must not reuse. */
 const sourceLines = (db: Database) => db.insights.flatMap(i => [i.observation, ...(i.imported?.caption.split("\n") ?? [])]).filter(Boolean);
 const spokenAndShown = (c: { hook: string; cta: string; scenes: { narration: string; onScreenText: string }[] }) => [c.hook, c.cta, ...c.scenes.flatMap(s => [s.narration, s.onScreenText])];
+const DEVANAGARI = /[\u0900-\u097F]/;
+/** Small models sometimes ignore the requested language. */
+function languageProblem(language: Language, lines: string[]) {
+  if (language === "hindi" && lines.some(l => !DEVANAGARI.test(l))) return "Write the spoken text in Hindi using Devanagari script";
+  if (language === "hinglish" && lines.some(l => DEVANAGARI.test(l))) return "Write Hinglish in Latin letters, not Devanagari";
+  return "";
+}
 const SCENES: Record<number, number> = { 10: 2, 15: 3, 30: 5, 60: 8 };
 
 export interface CreateInput { topic?: unknown; language?: any; duration?: any; insightId?: string; provider?: "ai" | "template"; strength?: "standard" | "strong" }
@@ -49,8 +56,10 @@ export async function createScript(input: CreateInput, llm?: LlmProvider) {
   if (!LANGUAGES.includes(input.language)) throw new AppError("Unknown language");
   if (!DURATIONS.includes(input.duration)) throw new AppError("Duration must be 10, 15, 30 or 60 seconds");
   const language: Language = input.language, duration: number = input.duration;
-  const useAi = (input.provider ?? (config().mode === "live" ? "ai" : "template")) === "ai";
+  const useAi = (input.provider ?? (aiChoice() === "template" ? "template" : "ai")) === "ai";
+  const started = Date.now();
   let content: ScriptContent, providerName = demoScriptProvider.name;
+  let generation: Script["generation"];
   if (useAi) {
     assertAi(); // never fall back to the template silently
     const db = await repo.read();
@@ -59,17 +68,19 @@ export async function createScript(input: CreateInput, llm?: LlmProvider) {
     const request = { topic, language, seconds: duration, scenes: SCENES[duration], brand: db.settings.brandName, brandBrief: db.settings.brief, pattern: insight?.analysis && { hookType: insight.analysis.hookType, structure: insight.analysis.pattern, audience: insight.analysis.audience } };
     const result = await runTask("script", `Write one script. Language: ${language} (hindi = Devanagari; hinglish = Hindi in Latin letters). Narration must be speakable within the time limit.\n${block(request)}`, {
       strong: input.strength === "strong", provider: llm,
-      check: v => copiesSource(spokenAndShown(v), sourceLines(db)) ? "The script reuses wording from a source post" : "",
+      check: v => copiesSource(spokenAndShown(v), sourceLines(db)) ? "The script reuses wording from a source post" : languageProblem(language, [v.hook, ...v.scenes.map((s: { narration: string }) => s.narration)]),
     });
     content = validateContent({ ...result.value, duration, language });
-    providerName = `AI model ${result.model}, prompt ${result.promptVersion}`;
+    providerName = `${result.source === "ollama" ? "Ollama" : "AI"} model ${result.model}, prompt ${result.promptVersion}`;
+    generation = { source: result.source, model: result.model, ms: result.ms, usd: result.usd };
   } else {
     content = await demoScriptProvider.generate({ topic, language, duration });
+    generation = { source: "template", ms: Date.now() - started, usd: 0 };
   }
   return repo.update(db => {
     const script: Script = {
       id: newId(), createdAt: now(), updatedAt: now(), topic, insightId: input.insightId,
-      status: "DRAFT", version: 1, content, provider: providerName, history: [],
+      status: "DRAFT", version: 1, content, provider: providerName, generation, history: [],
     };
     db.scripts.unshift(script);
     log(db, `Script drafted: ${topic}`);
@@ -114,10 +125,15 @@ export async function regenerateScene(id: string, index: number, instruction: un
   const scene = s.content.scenes[index];
   if (!scene) throw new AppError("Scene not found", 404);
   const result = await runTask("scene", `Rewrite scene ${index + 1}. Language: ${s.content.language}.\n${block({ topic: s.topic, hook: s.content.hook, scenes: s.content.scenes.map(x => x.narration), instruction: String(instruction ?? "").slice(0, 200) })}`, {
-    provider: llm, check: v => copiesSource([v.narration, v.onScreenText], sourceLines(db)) ? "The scene reuses wording from a source post" : "",
+    provider: llm, check: v => copiesSource([v.narration, v.onScreenText], sourceLines(db)) ? "The scene reuses wording from a source post" : languageProblem(s.content.language, [v.narration]),
   });
   const scenes = s.content.scenes.map((x, i) => (i === index ? { ...result.value, assetId: x.assetId } : x));
-  return editScript(id, { ...s.content, scenes }, s.version);
+  await editScript(id, { ...s.content, scenes }, s.version);
+  return repo.update(d => {
+    const script = find(d, id);
+    script.generation = { source: result.source, model: result.model, ms: result.ms, usd: result.usd };
+    return script;
+  });
 }
 
 export function setNarration(id: string, file: string | undefined, name?: string) {

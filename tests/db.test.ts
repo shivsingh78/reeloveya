@@ -85,3 +85,21 @@ test("a render survives its process being killed, and is not duplicated", { time
   assert.equal(done.attempts, 2);
   assert.equal((await repo.read()).renders.length, 1);
 });
+
+test("a database without the video editor tables still serves everything else", async () => {
+  const other = `${name}_old`;
+  await sql(`CREATE DATABASE ${other}`);
+  const address = Object.assign(new URL(admin), { pathname: `/${other}` }).href;
+  const r = postgresRepository(address);
+  try {
+    await r.migrate();
+    const c = new pg.Client(address); await c.connect();
+    await c.query("DROP TABLE edit_media, edit_analyses, edit_references, edit_plans, edit_jobs, edit_projects");
+    await c.end();
+    await r.update(db => { db.activity.unshift({ id: "a1", at: new Date().toISOString(), text: "still works" }); });
+    const db = await r.read();
+    assert.equal(db.activity[0].text, "still works");
+    assert.deepEqual(db.editProjects, []);
+    await assert.rejects(r.update(d => { d.editProjects.push({ id: "p", ownerId: "o", name: "n", aspect: "9:16", createdAt: "", updatedAt: "" }); }), /db:migrate/);
+  } finally { await r.close(); await sql(`DROP DATABASE ${other} WITH (FORCE)`); }
+});

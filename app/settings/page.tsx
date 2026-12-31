@@ -54,6 +54,7 @@ export default function SettingsPage() {
         </form>
         <section className="card">
           <h2 className="mb-2 font-medium">Providers, {data.mode} mode</h2>
+          <p className="text-xs text-mute">Selected AI writer: {data.ai.selected === "ollama" ? `Ollama, ${data.ai.model}` : data.ai.selected === "openai" ? `OpenAI, ${data.ai.model}` : data.ai.selected === "template" ? "Template" : "Invalid AI_PROVIDER value"}</p>
           <ul className="divide-y divide-line">
             {data.providers.map(p => <li key={p.id} className="flex justify-between gap-3 py-3 text-sm"><span className="min-w-0">{p.name}<span className="block break-words text-xs text-mute">{p.detail}</span></span><span className={`shrink-0 capitalize ${tone[p.state]}`}>{p.state}</span></li>)}
           </ul>
@@ -70,7 +71,7 @@ export default function SettingsPage() {
           <p className="mt-2 font-display text-3xl font-semibold tabular-nums">{money(data.costs.month)}</p>
           <p className="text-xs text-mute">{data.costs.budget > 0 ? `of a ${money(data.costs.budget)} budget, ${money(data.costs.maxVideo)} per video` : "No budget set, so paid calls are blocked."} Figures are estimates from list prices.</p>
           <ul className="mt-3 text-sm tabular-nums">{Object.entries(data.costs.byProvider).map(([k, v]) => <li key={k} className="flex justify-between py-1 capitalize"><span>{k}</span><span>{money(v)}</span></li>)}</ul>
-          {data.costs.aiCalls.length > 0 && <ul className="mt-3 space-y-1 border-t border-line pt-3 text-xs text-mute">{data.costs.aiCalls.map(c => <li key={c.id} className="break-words">{c.task}, {c.model}, {c.inputTokens} in and {c.outputTokens} out, {money(c.usd)}{!c.ok && `, failed: ${c.error}`}</li>)}</ul>}
+          {data.costs.aiCalls.length > 0 && <ul className="mt-3 space-y-1 border-t border-line pt-3 text-xs text-mute">{data.costs.aiCalls.map(c => <li key={c.id} className="break-words">{c.task}, {c.model}, {c.inputTokens} in and {c.outputTokens} out, {c.ms !== undefined && `${(c.ms / 1000).toFixed(1)} s, `}{money(c.usd)}{!c.ok && `, failed: ${c.error}`}</li>)}</ul>}
         </section>
       </div>
     </>

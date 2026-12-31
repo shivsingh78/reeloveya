@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Alert, api, Badge, Label, Loading, Title, useData } from "@/components/ui";
+import { Alert, api, Badge, generatedBy, Label, Loading, Title, useData } from "@/components/ui";
 import { beats } from "@/lib/timing";
 import { ScenePicker } from "@/components/scene-picker";
 import type { ScriptContent } from "@/lib/types";
@@ -33,7 +33,7 @@ export default function ScriptEditor() {
     setBusy(false);
   }
   const step = (action: string) => act(() => api(`/api/scripts/${id}/${action}`, { method: "POST", body: { version: script.version } }));
-  const ai = data.providers.find(p => p.id === "openai")?.state === "configured";
+  const ai = data.ai.ready;
   const sarvam = data.providers.find(p => p.id === "sarvam")?.state === "configured";
   const approver = data.me.role === "approver";
   const render = (quality: "preview" | "final") => act(async () => { await api(`/api/scripts/${id}/render`, { method: "POST", body: { quality } }); router.push("/projects"); });
@@ -46,6 +46,7 @@ export default function ScriptEditor() {
   return (
     <>
       <Title title={script.topic} sub={`Version ${script.version}, written by: ${script.provider}`}><Badge tone={script.status}>{script.status.replace("_", " ")}</Badge></Title>
+      {script.generation && <p className="-mt-4 mb-4 text-xs text-mute">{generatedBy(script.generation.source, script.generation.model, script.generation.ms, script.generation.usd)}</p>}
       <section className="card mb-4">
         <h2 className="mb-3 font-medium">Storyboard preview, {draft.duration} seconds</h2>
         <ol className="flex gap-1 overflow-x-auto pb-1">

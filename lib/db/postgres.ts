@@ -17,12 +17,15 @@ const maps = [
   ["snapshots", t.metricSnapshots, false], ["scripts", t.scripts, true], ["audit", t.approvals, false],
   ["assets", t.assets, true], ["renders", t.renders, true], ["imports", t.imports, true],
   ["watches", t.watches, false], ["spend", t.costLedger, false], ["aiCalls", t.aiCalls, false], ["activity", t.activity, true],
+  // Projects first: the rows below reference them.
+  ["editProjects", t.editProjects, true], ["editMedia", t.editMedia, false], ["editAnalyses", t.editAnalyses, false],
+  ["editReferences", t.editReferences, false], ["editPlans", t.editPlans, false], ["editJobs", t.editJobs, false],
 ] as const;
 
 const rowId = (name: string, r: any) => (name === "profiles" ? `${r.synthetic ? "syn:" : ""}${r.username.toLowerCase()}` : keyOf(r));
 const toRow = (name: string, r: any): Row => {
   const data = name === "scripts" ? { ...r, history: undefined } : r;
-  return { id: rowId(name, r), parentId: r.scriptId ?? r.postId ?? null, status: r.status ?? null, data };
+  return { id: rowId(name, r), parentId: r.scriptId ?? r.postId ?? r.projectId ?? r.ownerId ?? null, status: r.status ?? null, data };
 };
 // jsonb does not keep key order, so compare canonically.
 const stable = (v: unknown): string => JSON.stringify(v, (_, x) => x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x);
@@ -31,9 +34,16 @@ export function postgresRepository(url: string) {
   const pool = new pg.Pool({ connectionString: url, max: 5 });
   const db = drizzle(pool);
 
+  // A database that has not been migrated for the video editor keeps serving everything else.
+  let editorReady = false;
+  const available = async (tx: typeof db) => {
+    if (!editorReady) editorReady = !!(await tx.execute(sql`select to_regclass('edit_jobs') as t`)).rows[0]?.t;
+    return maps.filter(([name]) => editorReady || !name.startsWith("edit"));
+  };
+
   async function load(tx: typeof db): Promise<Database> {
     const out: any = {};
-    for (const [name, table, newestFirst] of maps) {
+    for (const [name, table, newestFirst] of await available(tx)) {
       const rows = await tx.select().from(table).orderBy(newestFirst ? sql`seq desc` : sql`seq asc`);
       out[name] = rows.map(r => r.data);
     }
@@ -45,7 +55,9 @@ export function postgresRepository(url: string) {
   }
 
   async function save(tx: typeof db, before: Map<string, Map<string, string>>, after: Database, versions: Set<string>) {
-    for (const [name, table, newestFirst] of maps) {
+    if (!(await available(tx)).some(([n]) => n === "editJobs") && (after.editProjects?.length ?? 0) > 0)
+      throw new Error("The database is missing the video editor tables. Run: npm run db:migrate");
+    for (const [name, table, newestFirst] of await available(tx)) {
       const old = before.get(name)!;
       const rows = ((after as any)[name] as any[]).map(r => toRow(name, r));
       if (newestFirst) rows.reverse(); // insert oldest first so seq follows age
@@ -68,7 +80,7 @@ export function postgresRepository(url: string) {
       // One writer at a time, across processes.
       await tx.execute(sql`select pg_advisory_xact_lock(727274)`);
       const state = await load(tx as unknown as typeof db);
-      const before = new Map(maps.map(([name]) => [name as string, new Map(((state as any)[name] as any[]).map(r => { const row = toRow(name, r); return [row.id, stable(row.data)]; }))]));
+      const before = new Map(maps.map(([name]) => [name as string, new Map((((state as any)[name] ?? []) as any[]).map(r => { const row = toRow(name, r); return [row.id, stable(row.data)]; }))]));
       const versions = new Set(state.scripts.flatMap(s => s.history.map(h => `${s.id}:${h.version}`)));
       const result = fn(state);
       await save(tx as unknown as typeof db, before, state, versions);

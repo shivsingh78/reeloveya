@@ -1,11 +1,11 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Clapperboard, LayoutDashboard, PenLine, Settings, TrendingUp } from "lucide-react";
+import { Clapperboard, LayoutDashboard, PenLine, Scissors, Settings, TrendingUp } from "lucide-react";
 
 const items = [
   ["/", "Overview", LayoutDashboard], ["/trends", "Discover Trends", TrendingUp], ["/studio", "Content Studio", PenLine],
-  ["/projects", "Video Projects", Clapperboard], ["/settings", "Settings", Settings],
+  ["/projects", "Video Projects", Clapperboard], ["/editor", "Video Editor", Scissors], ["/settings", "Settings", Settings],
 ] as const;
 
 export function Nav() {

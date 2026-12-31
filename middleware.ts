@@ -6,4 +6,5 @@ export function middleware(req: NextRequest) {
     return NextResponse.json({ error: "Cross-origin request blocked" }, { status: 403 });
   return NextResponse.next();
 }
-export const config = { matcher: "/api/:path*" };
+// Footage uploads are excluded: middleware would buffer and truncate large bodies. That route checks the origin itself.
+export const config = { matcher: ["/api/((?!edit/upload/).*)"] };

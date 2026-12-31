@@ -1,7 +1,7 @@
 import { mkdtempSync } from "node:fs";
 import path from "node:path";
 
-const PREFIXES = ["APP_", "APIFY_", "OPENAI_", "SARVAM_", "PEXELS_", "META_", "MONTHLY_", "MAX_VIDEO", "DATABASE_URL", "AUTH_SECRET", "MCP_", "STORAGE_", "RENDER_"];
+const PREFIXES = ["AI_", "OLLAMA_", "APP_", "APIFY_", "OPENAI_", "SARVAM_", "PEXELS_", "META_", "MONTHLY_", "MAX_VIDEO", "DATABASE_URL", "AUTH_SECRET", "MCP_", "STORAGE_", "RENDER_", "EDIT_", "TRANSCRIBE_"];
 /** Every test starts from a clean configuration, so real credentials in the shell are never used. */
 export function env(vars: Record<string, string> = {}) {
   for (const k of Object.keys(process.env)) if (PREFIXES.some(p => k.startsWith(p))) delete process.env[k];
