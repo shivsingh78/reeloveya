@@ -37,7 +37,7 @@ const stop = () => new Promise(r => { server.once("exit", r); server.kill("SIGKI
 
 /** One AI app. `era` 2025 opens with a handshake; 2026 sends its identity with every request. */
 async function connect(era) {
-  const child = spawn("node", ["scripts/mcp.ts"], { cwd: root, env, stdio: ["pipe", "pipe", "ignore"] }), waiting = new Map(), stray = [];
+  const child = spawn("node_modules/.bin/tsx", ["scripts/mcp.ts"], { cwd: root, env, stdio: ["pipe", "pipe", "ignore"] }), waiting = new Map(), stray = [];
   bridges.push(child);
   createInterface({ input: child.stdout }).on("line", l => { let m; try { m = JSON.parse(l); } catch { stray.push(l); return; } waiting.get(m.id)?.(m); waiting.delete(m.id); });
   let n = 0;

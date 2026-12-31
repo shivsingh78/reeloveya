@@ -17,11 +17,12 @@
     "db:migrate": "tsx scripts/db.ts",
     "db:import": "tsx scripts/db.ts --import",
     "user:add": "tsx scripts/user.ts",
-    "mcp": "node scripts/mcp.ts",
+    "mcp": "tsx scripts/mcp.ts",
     "mcp:token": "tsx scripts/mcp-token.ts",
     "test:providers": "node tests/e2e-providers.mjs",
     "test:live": "tsx scripts/live-test.ts",
     "test:editor": "node tests/e2e-edit.mjs",
+    "test:editor:live": "node tests/e2e-live.mjs",
     "test:ollama:mock": "node tests/e2e-ollama.mjs",
     "test:ollama": "REAL_OLLAMA=1 node tests/e2e-ollama.mjs"
   },

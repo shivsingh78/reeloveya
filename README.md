@@ -5,7 +5,7 @@ Status of every feature: [`PROGRESS.md`](PROGRESS.md). Every setting: [`.env.exa
 
 ## Stack
 Next.js 15 and TypeScript 5, Tailwind 4, HyperFrames + FFmpeg (bundled binaries, local headless Chrome),
-PostgreSQL + Drizzle + pg-boss (optional; a JSON file otherwise). Node 22+.
+PostgreSQL + Drizzle + pg-boss (optional; a JSON file otherwise). Node 22.13+.
 
 ## Run
     npm install
@@ -70,6 +70,37 @@ To measure one recording end to end without corrections, use `scripts/measure-ed
 Previews are 540p. Exports are 1080p, or 4K for a 16:9 project from 4K footage. A reference link is stored but
 never downloaded. There is no visual model, so the editor does not know what is on screen.
 
+## Edit with your own AI app (MCP prototype)
+Claude Code, Claude Desktop or another MCP client makes the creative decisions; Reeloveya keeps the project and does the
+video work here. Keep the project open in the browser: the timeline changes as the AI app edits, without a reload.
+
+    AI app -- stdio --> scripts/mcp.ts -- this computer only, with a token --> Reeloveya --> store, FFmpeg, Whisper, HyperFrames
+    open editor <-- live events (reload the stored state on each, and after every reconnect) -- Reeloveya
+
+1. In `.env.local` set `MCP_ENABLED=true` and `MCP_MEDIA_DIRS=/folder/with/your/videos`, then restart the app.
+2. `npm run mcp:token -- you@company` once. The token is saved for your computer account only and is not shown.
+3. Connect the AI app, with the full path of this folder:
+
+        claude mcp add --scope user reeloveya -- /path/to/Reeloveya/node_modules/.bin/tsx /path/to/Reeloveya/scripts/mcp.ts
+
+   Claude Desktop on Windows, with the app in WSL, in `claude_desktop_config.json`:
+
+        { "mcpServers": { "reeloveya": { "command": "wsl.exe", "args": ["-e", "bash", "-lc", "exec /path/to/Reeloveya/node_modules/.bin/tsx /path/to/Reeloveya/scripts/mcp.ts"] } } }
+
+4. Ask, for example: "Import /folder/video.mp4 with Reeloveya and make a 30 second reel." Open the link it gives you and
+   choose under **AI app access** what it may read.
+
+Tools: `import_video`, `analyze_video`, `get_video_analysis`, `get_timeline`, `apply_timeline_operations`, `render_preview`,
+`get_job_status`, `cancel_job`. A change to the timeline is saved at once and renders nothing; a preview is made when asked.
+
+- **What leaves this computer:** nothing until you allow it for that project. Then the words, the brief and file names go to
+  your AI app and its provider; up to 6 small stills only if you allow those too. Video and sound never do.
+- **What an AI app cannot do:** allow itself access, approve, export, delete, or read outside `MCP_MEDIA_DIRS`.
+- Text on screen with a figure or a claim that was not said is refused. Each call is one version, with undo and redo.
+- No model on this computer is needed for this way of editing.
+
+Only one program may write the data folder. `npm run user:add` therefore asks you to stop the app first (JSON store).
+
 ## Database (optional)
 Set `DATABASE_URL` in `.env.local`, then either `npm run db:migrate` (empty) or
 `npm run db:import` (migrates and copies `data/db.json`, which is left unchanged).
@@ -121,7 +152,9 @@ restrict automated collection; management should accept that in writing first.
                  ├── providers ── Apify · OpenAI · Sarvam · Pexels   (budget ledger first)
                  └── job queue ── memory | pg-boss ── HyperFrames + FFmpeg ── ffprobe ── MP4
 
-`lib/mcp/tools.ts` holds tool schemas over the same services. No MCP server is exposed, and there is no approve tool.
+Editor over MCP: `scripts/mcp.ts` (bridge) → `app/api/agent` → `lib/mcp/editor-tools.ts` → `lib/edit/live-timeline.ts`. Live
+updates: `lib/live/events.ts` → `…/events` (SSE) → `components/live.ts`. `lib/mcp/tools.ts` holds older script tool schemas and
+is not exposed. There is no approve tool.
 
 ## Data flow
 1. Ingest: a post is entered, uploaded or imported; metrics that are missing stay missing.
@@ -134,6 +167,7 @@ restrict automated collection; management should accept that in writing first.
     npm run typecheck && npm run lint && npm test
     npm run build && npm run test:e2e          # demo mode, port 3200
     npm run test:editor                        # editor in the browser: revisions, approval, export; mocked model and transcriber, port 3203
+    npm run test:editor:live                   # MCP bridges, live timeline, reconnect, consent; mocked transcriber, port 3204
     TEST_DATABASE_URL=postgres://… npx tsx --test tests/unit/edit.test.ts   # editor on PostgreSQL + pg-boss
     npm run test:providers                     # live-mode UI, fake providers, port 3201
     npm run test:ollama:mock                   # Ollama workflow, mocked model, port 3202

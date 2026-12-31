@@ -1,5 +1,5 @@
 /** The MCP server: a thin bridge from an AI app (stdio) to the running Reeloveya app (loopback HTTP). It holds no state and
- *  never opens the project store or a video, so any number of AI apps can start one. Run with: node scripts/mcp.ts */
+ *  never opens the project store or a video, so any number of AI apps can start one. Run with: node_modules/.bin/tsx scripts/mcp.ts */
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

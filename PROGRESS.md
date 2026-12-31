@@ -55,7 +55,8 @@
 ## Partial
 - [ ] OpenAI and Pexels adapters: written from documentation, not yet run successfully against the live services
 - [ ] Caption sync is per segment (measured audio), not word level
-- [ ] MCP: tool schemas and service functions only, no server
+- [x] MCP prototype for the editor, with a live timeline (branch `feat/live-mcp-prototype`): `docs/LIVE_MCP_REPORT.md`
+- [ ] MCP for scripts: tool schemas and service functions only
 - [ ] Monitoring runs only while the app is running
 
 ## Blocked

@@ -1,6 +1,12 @@
 # Local MCP: architecture and plan
 
-Status: **proposed, not approved. Nothing here is built and no database has been changed.** Revision 2, 31 December 2026.
+Status: **path A is built as a live editor; its results are in [`LIVE_MCP_REPORT.md`](LIVE_MCP_REPORT.md). Path B (SQLite) is not
+approved and not started.** Revision 3, 31 December 2026.
+
+**Changed from part 1 when it was approved.** The aim became a live editor that an AI app controls, not one finished
+specification per video. So sections 2 and 3 are replaced: `submit_edit_spec` gave way to `get_timeline` and
+`apply_timeline_operations`, `cancel_job` was added, and the open editor follows by server-sent events. The operations are
+in `lib/mcp/editor-schema.ts`. Sections 1, 4, 5 and 6 hold as built.
 
 **Recommendation in short.** Build the small prototype first on today's JSON store, with the running app as its only
 writer (path A). Compare Claude with the local model. Only if Claude is clearly better, move to SQLite and the full job
