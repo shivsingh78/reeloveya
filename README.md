@@ -7,6 +7,9 @@ Status of every feature: [`PROGRESS.md`](PROGRESS.md). Every setting: [`.env.exa
 Next.js 15 and TypeScript 5, Tailwind 4, HyperFrames + FFmpeg (bundled binaries, local headless Chrome),
 PostgreSQL + Drizzle + pg-boss (optional; a JSON file otherwise). Node 22.13+.
 
+## Windows app
+How to install, build and test it: [docs/WINDOWS.md](docs/WINDOWS.md).
+
 ## Run
     npm install
     npm run build

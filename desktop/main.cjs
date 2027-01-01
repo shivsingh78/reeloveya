@@ -152,7 +152,7 @@ function openWindow(to) {
   win.on("close", e => {
     if (!win.isMaximized() && !win.isMinimized()) save({ bounds: win.getBounds() });
     if (quitting || !busy || TEST) return;
-    const r = dialog.showMessageBoxSync(win, { type: "question", title: "Reeloveya", message: "A video is still being worked on", detail: "If you quit now, the work is stopped. Batches go on at the next start; a single preview has to be started again.", buttons: ["Keep working", "Stop and quit"], defaultId: 0, cancelId: 0, noLink: true });
+    const r = dialog.showMessageBoxSync(win, { type: "question", title: "Reeloveya", message: "A video is still being worked on", detail: "If you quit now, the work is stopped. It starts again the next time you open Reeloveya.", buttons: ["Keep working", "Stop and quit"], defaultId: 0, cancelId: 0, noLink: true });
     if (r === 0) e.preventDefault();
   });
   // Windows is shutting down or the person signs out: there is little time.
