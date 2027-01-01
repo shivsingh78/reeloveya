@@ -119,8 +119,12 @@ export async function retryJob(who: Principal, projectId: string, jobId: string)
   return job;
 }
 
+const WORKER = newId(), BEAT = 15_000;
+/** With PostgreSQL another copy of the app may be at work on it: it is left alone while that one gives signs of life.
+ *  Local data has a single owner, so a job somebody else had was interrupted. */
+const elsewhere = (j: EditJob) => !!config().databaseUrl && j.worker !== WORKER && !!j.beatAt && Date.now() - Date.parse(j.beatAt) < 4 * BEAT;
 export async function reconcileEdits() {
-  const pending = (await repo.read()).editJobs.filter(j => active(j) && !isLive(j.id));
+  const pending = (await repo.read()).editJobs.filter(j => active(j) && !isLive(j.id) && !(j.status === "running" && elsewhere(j)));
   for (const j of pending) {
     if (j.attempts >= MAX_ATTEMPTS) await patch(j.id, { status: "failed", finishedAt: now(), error: "Interrupted by a restart twice. Retry when ready." });
     else await enqueueJob(j.id, execute, QUEUE);
@@ -371,7 +375,7 @@ async function runJob(id: string, signal: AbortSignal) {
   const job = await repo.update(db => {
     const j = db.editJobs.find(x => x.id === id);
     if (!j || !active(j)) return null;
-    Object.assign(j, { status: "running", lease, attempts: j.attempts + 1, progress: "Starting" });
+    Object.assign(j, { status: "running", lease, worker: WORKER, beatAt: now(), attempts: j.attempts + 1, progress: "Starting" });
     return structuredClone(j);
   });
   if (!job) return;
@@ -383,8 +387,10 @@ async function runJob(id: string, signal: AbortSignal) {
     Object.assign(j, p);
     return true;
   });
+  const beat = setInterval(() => void mine({ beatAt: now() }).catch(() => {}), BEAT);
+  beat.unref();
   const note = async (progress: string) => {
-    if (!await mine({ progress })) throw new Cancelled();
+    if (!await mine({ progress, beatAt: now() })) throw new Cancelled();
   };
   try {
     let done: Partial<EditJob> = {};
@@ -417,6 +423,7 @@ async function runJob(id: string, signal: AbortSignal) {
       await mine({ status: "failed", finishedAt: now(), ms: Date.now() - started, error: detail.replaceAll(projectDir(job.projectId), "(project)").replaceAll(process.cwd(), "(app)").slice(-500) });
     }
   }
+  clearInterval(beat);
   // Not awaited: the next step may queue more work on this same one-at-a-time queue.
   tell(job.projectId);
   // A retry asked for while this run was still ending was not queued twice; now it can start.

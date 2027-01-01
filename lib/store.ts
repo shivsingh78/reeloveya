@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { jsonRepository } from "./db/json.ts";
 import { postgresRepository } from "./db/postgres.ts";
 import type { Repository } from "./db/repository.ts";
+import { localRepository } from "./db/sqlite.ts";
 import { config } from "./env.ts";
 import { announce, look } from "./live/events.ts";
 import type { Database } from "./types.ts";
@@ -13,11 +13,11 @@ export const now = () => new Date().toISOString();
 const g = globalThis as unknown as { reeloveyaRepo?: { key: string; repo: Repository } };
 const current = (): Repository => {
   const url = config().databaseUrl;
-  const key = url || "json";
-  if (g.reeloveyaRepo?.key !== key) g.reeloveyaRepo = { key, repo: url ? postgresRepository(url) : jsonRepository(dataDir) };
+  const key = url || "local";
+  if (g.reeloveyaRepo?.key !== key) g.reeloveyaRepo = { key, repo: url ? postgresRepository(url) : localRepository(dataDir) };
   return g.reeloveyaRepo.repo;
 };
-/** PostgreSQL when DATABASE_URL is set, otherwise the local JSON file. */
+/** PostgreSQL when DATABASE_URL is set, otherwise the SQLite file of this computer, or db.json where that is still in use. */
 export const repo: Repository = {
   read: () => current().read(),
   // Every change passes here, so nobody who watches a project can be forgotten. They are told only once it is saved.

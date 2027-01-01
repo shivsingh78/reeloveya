@@ -15,6 +15,7 @@
     "lint": "eslint .",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx scripts/db.ts",
+    "db:sqlite": "tsx scripts/sqlite.ts",
     "db:import": "tsx scripts/db.ts --import",
     "user:add": "tsx scripts/user.ts",
     "mcp": "tsx scripts/mcp.ts",

@@ -186,7 +186,7 @@ test("a second program cannot write to the same data, and a killed one leaves no
   assert.match(refused.stderr, /already running with this data folder/);
   assert.match(run(own, 'process.kill(process.pid, "SIGKILL")').stdout, /wrote/);
   assert.match(run(own).stdout, /wrote/, "free again after a crash");
-  assert.equal(statSync(path.join(own, "db.json")).mode & 0o777, 0o600);
+  assert.equal(statSync(path.join(own, "reeloveya.sqlite")).mode & 0o777, 0o600);
   assert.equal(statSync(own).mode & 0o777, 0o700);
 });
 

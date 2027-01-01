@@ -7,7 +7,7 @@ Roadmap to an installable Windows video editor. Branch `feat/hybrid-manual-edito
 | 1 | AI provider interface | Done with stand-in services; **no real service has been called** | `18a9c17` |
 | 2 | AI Integrations page | Done | `18a9c17` |
 | 3 | Editing memory, versioned style profiles | Done | `ef3e4ce` |
-| 4 | SQLite store, persistent jobs | Not started | |
+| 4 | SQLite store, persistent jobs | Done; **the real data has not been moved** (needs the owner's yes) | @SQL@ |
 | 5 | Bulk editing, review gallery | Not started | |
 | 6 | Visual and audio quality checks | Not started (a first review after each preview exists) | |
 | 7 | Electron app | Not started | |
@@ -49,15 +49,29 @@ Defects found on the way, fixed:
 Defects found on the way, fixed: the overview named every editing project to all accounts; plans by OpenAI or Anthropic were
 labelled "rules" in the history; unit tests did not clear `ANTHROPIC_*` from the shell.
 
+## Phase 4: SQLite and persistent jobs
+- `lib/db/sqlite.ts`: one file in WAL mode, one owner, one row for each record. Only changed rows are written, in one short
+  transaction. Videos stay outside. Plans and analyses cannot be altered once stored.
+- **New data folders start in SQLite. An existing `db.json` stays in use until its owner runs `npm run db:sqlite`.** `--check` tries
+  it on a copy, `--back` returns to `db.json`, `--backup` makes a copy. The move reads everything back and compares it before the
+  new file counts; `db.json` is kept in `data/backups`.
+- Layout changes are numbered; a backup is made before each, and a failed one changes nothing.
+- Workflow state is kept per run instead of rewriting one file for all projects.
+- Jobs say which copy of the app has them and give a sign of life every 15 s. On one computer, work interrupted by a restart is
+  taken up at once; with PostgreSQL, work of another copy is left alone until that one is silent for a minute.
+
+Measured with 100 made-up videos (18 MB): reading 271 ms with `db.json`, 0.1 ms with SQLite; one change 744 ms and 8 ms.
+
 ## Test results
 2027-01-01, WSL laptop. Models, services and the transcriber were stand-ins; rendering and Windows encryption were real.
 
 | Check | Result |
 |---|---|
-| Unit tests | 161 of 161 |
+| Unit tests | 169 of 169, on the SQLite store |
 | `test:e2e` / `test:editor` / `test:editor:live` / `test:editor:manual` | 48 / 40 / 39 / 42 checks, all pass |
 | `test:memory` / `test:ai` / `test:providers` / `test:ollama:mock` | 18 / 28 / 16 / 14 checks, all pass |
-| `test:db`, PostgreSQL 17 in a throwaway container | 5 of 5, including recovery after a killed process |
+| `test:db`, PostgreSQL 17 in a throwaway container | 6 of 6, including recovery after a killed process |
+| Trial move of the real `db.json`, on a copy | Read back the same; the original was not touched |
 | Typecheck, lint, build | Pass |
 | `npm audit --omit=dev` | 0 vulnerabilities |
 
@@ -68,6 +82,7 @@ labelled "rules" in the history; unit tests did not clear `ANTHROPIC_*` from the
 - Nobody has listened to or judged the edited results yet. See PROGRESS.md for older limits.
 
 ## Needs the owner
+- A yes to move the real data into SQLite, with the app stopped.
 - A key and a budget for a first real request; permission to send a real transcript.
 - At least four more real videos for the comparison.
 - Running the installer on Windows.

@@ -160,5 +160,6 @@ export interface EditJob {
   planVersion?: number; file?: string; info?: { width: number; height: number; duration: number; sizeBytes: number; hasAudio: boolean; loudness?: number; warnings?: string[]; reusedClips?: number; findings?: Finding[]; score?: number };
   key?: string; feedback?: string; baseVersion?: number; ms?: number; estimatedCostUsd?: number;
   timeline?: boolean; // after analysing, lay out a first timeline by rules when there is none
+  worker?: string; beatAt?: string; // which running copy of the app has it, and when that last said so
   lease?: string; // names one run of the job: a run that was replaced can no longer write
 }

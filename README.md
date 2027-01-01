@@ -87,6 +87,10 @@ key. Editing by hand never asks a model, and nothing switches from one service t
 Code: `lib/ai/registry.ts` (providers, prices, permission), `service.ts` (the one way to ask a model), `vault.ts` (keys),
 `prefs.ts` (`ai-settings.json` in the data folder), `integrations.ts` (the page). To add a provider, implement `LlmProvider`.
 
+## Where data is kept
+Without `DATABASE_URL`, records are in `data/reeloveya.sqlite`. A folder from before that keeps using `data/db.json` until you stop
+the app and run `npm run db:sqlite` (`-- --check` first tries it on a copy, `-- --back` undoes it, `-- --backup` saves a copy).
+
 ## Clients and styles
 **Editor, Clients and styles** keeps how each client's videos should look. Choose the client when you create a project. "Save
 this look for the client" takes over the look of a finished edit, and "Remember this for" under a change request decides whether

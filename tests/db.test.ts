@@ -127,3 +127,17 @@ test("clients, styles and the notebook persist; a database without their tables 
   for (const t of ["clients", "client_styles", "edit_memory"]) await old.query(`ALTER TABLE ${t}_away RENAME TO ${t}`);
   await old.end();
 });
+
+test("work that another copy of the app is doing is left alone until that copy falls silent", async () => {
+  const { reconcileEdits } = await import("../lib/edit/jobs");
+  const beat = (ago: number) => repo.update(db => {
+    db.editProjects = [{ id: "hb", ownerId: "o", name: "n", aspect: "9:16", createdAt: "", updatedAt: "" }];
+    db.editJobs = [{ id: "hbjob", projectId: "hb", kind: "analyze", status: "running", createdAt: "", attempts: 1, progress: "", worker: "other", beatAt: new Date(Date.now() - ago).toISOString(), lease: "theirs" }];
+  });
+  const job = async () => (await repo.read()).editJobs[0];
+  await beat(10_000); await reconcileEdits(); await new Promise(r => setTimeout(r, 2500));
+  assert.equal((await job()).lease, "theirs");
+  await beat(90_000); await reconcileEdits();
+  assert.ok(await until(async () => (await job()).lease !== "theirs", 200), "taken over");
+  assert.equal((await job()).attempts, 2);
+});

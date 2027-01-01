@@ -81,7 +81,7 @@ test("a transcript is reused only for the same language and names, and names are
 
 test("an old analysis of the same recording is measured again, without hearing the words again", async () => {
   // The app once copied the oldest analysis it had. That one was made before faces were looked for, so the speaker was shown small.
-  await repo.update(db => { for (const a of db.editAnalyses) { delete a.pauses; delete a.subject; delete a.subjectNote; a.createdAt = "2020-01-01T00:00:00.000Z"; } });
+  await repo.update(db => { db.editAnalyses = db.editAnalyses.map(a => ({ ...a, pauses: undefined, subject: undefined, subjectNote: undefined, createdAt: "2020-01-01T00:00:00.000Z" })); });
   const before = heard().length, fresh = await analysed(await project({ language: "hi" }));
   assert.ok(fresh.pauses && fresh.subjectNote && fresh.createdAt > "2021");
   assert.equal(fresh.transcript.language, "hi");
