@@ -67,13 +67,14 @@ try {
   const one = await film("First reel"), p1 = await head(one);
   check(p1.captions.position === "top" && p1.captions.color === "#ffee00" && p1.color === "warm", "the first timeline has the client's look");
   await page.goto(`${base}/editor/${one}`);
+  await page.locator('[data-tab="review"]').click();
   check(await sees("Style, version 1") && await sees(/Write “Invoice”, not “invoice”/), "the project shows the style in words");
   await page.screenshot({ path: `${shots}/memory-project.png`, fullPage: true });
 
   // Feedback that should last becomes a new version of the style; the same words for one video do not.
   const box = page.getByLabel("Feedback on this version"), apply = btn("Apply changes"), styles = async () => (await get(`/api/edit/clients/${client.id}`)).styles;
   await until(async () => (await get(`/api/edit/projects/${one}/workflow`)).status !== "working", 40);
-  await box.fill("captions bigger"); await apply.click();
+  await page.locator('[data-tab="assistant"]').click(); await box.fill("captions bigger"); await apply.click();
   check(await until(async () => (await head(one)).captions.size === "large", 30), "feedback changes this video");
   check((await styles()).length === 1, "and by default only this video");
   if (!await until(async () => (await get(`/api/edit/projects/${one}/workflow`)).status === "awaiting_approval", 60)) throw new Error("no preview");

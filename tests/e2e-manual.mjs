@@ -58,7 +58,7 @@ try {
   const canvas = page.getByTestId("canvas"), btn = name => page.getByRole("button", { name, exact: true }), box = l => page.locator(`[data-box="${l}"]`), status = s => page.locator(`[data-save="${s}"]`).waitFor({ timeout: 8000 }).then(() => true, () => false);
   const moment = async t => { await page.getByLabel("Moment of the video").fill(String(t)); await until(async () => (await canvas.getAttribute("data-ready")) === "true"); };
   const version = async () => (await head()).version, next = async v => until(async () => await version() === v + 1);
-  await btn("Show Captions").click();
+  await page.locator('[data-tab="properties"]').click(); await btn("Show Captions").click();
   await moment(0.6);
   check(await until(() => box("captions").isVisible()), "the canvas shows the caption of this moment");
   check(await page.locator('iframe[title="Captions and graphics"]').getAttribute("sandbox") === "allow-scripts", "the overlay is sealed off");

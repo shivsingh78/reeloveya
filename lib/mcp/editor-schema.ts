@@ -48,6 +48,7 @@ export const operation = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("transition"), type: z.enum(["cut", "fade", "crossfade"]), clips }),
   z.strictObject({ op: z.literal("speed"), value: z.number().min(0.75).max(2), clips }),
   z.strictObject({ op: z.literal("color"), preset: z.enum(["none", "natural", "warm", "cool", "punchy"]) }),
+  z.strictObject({ op: z.literal("aspect"), value: z.enum(["9:16", "1:1", "16:9"]) }).describe("The shape of the video. Every clip is framed anew around the speaker"),
   z.strictObject({ op: z.literal("framing"), value: z.enum(["fit", "crop"]), clips }),
   z.strictObject({ op: z.literal("brand"), text: z.string().max(40) }).describe("Small name in the corner. Empty removes it"),
   z.strictObject({ op: z.literal("undo") }).describe("Takes back the last change. Must be the only operation in the call"),

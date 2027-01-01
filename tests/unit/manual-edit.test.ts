@@ -157,3 +157,12 @@ test("only the newest version travels whole", async () => {
   const { plans } = await projectDetail(me, id) as any;
   assert.deepEqual(plans.map((p: any) => [p.version, !!p.clips]), [[2, true], [1, false]]);
 });
+
+test("another format frames every clip anew and keeps the cuts, words and places", async () => {
+  const id = await project(), before = await head(id);
+  const p = await go(id, person, { op: "aspect", value: "1:1" });
+  assert.equal(p.aspect, "1:1"); assert.deepEqual(p.clips.map(c => [c.start, c.end, c.captions]), before.clips.map(c => [c.start, c.end, c.captions]));
+  await go(id, person, { op: "lock", layer: "video", locked: true }); await refused(go(id, person, { op: "aspect", value: "16:9" }), /locked/);
+  assert.equal((await go(id, person, { op: "undo" })).aspect, "1:1"); assert.equal((await go(id, person, { op: "undo" })).aspect, "9:16");
+  assert.equal(operations.safeParse([{ op: "aspect", value: "4:3" }]).success, false);
+});

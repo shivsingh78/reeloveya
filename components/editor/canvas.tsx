@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { FLOATING, sceneHtml, type Picture } from "@/lib/edit/scene-markup";
-import { overlaysFor, place, SIZES, type Placed } from "@/lib/edit/timeline";
+import { overlaysFor, place, SAFE, SIZES, type Placed } from "@/lib/edit/timeline";
 import type { EditMedia, EditPlan, Element } from "@/lib/edit/types";
 import type { Operation } from "@/lib/mcp/editor-schema";
 import type { Selection } from "./layers";
@@ -43,9 +43,9 @@ const NAMES: Record<string, string> = { captions: "Caption", graphics: "Graphic"
 const clamp = (n: number, a: number, b: number) => Math.max(a, Math.min(b, n)), r4 = (n: number) => Math.round(n * 1e4) / 1e4;
 
 /** One moment of the video: the speaker as a still from the renderer's filters, and over it the page the renderer films. */
-export function Canvas({ url, plan, saved, media, at, selection, onSelect, stage, disabled, playing, video, clock }: {
+export function Canvas({ url, plan, saved, media, at, selection, onSelect, stage, disabled, playing, video, clock, guides }: {
   url: string; plan: EditPlan; /** the stored version the still is taken from */ saved: EditPlan; media: Omit<EditMedia, "file">[]; at: { p: Placed; time: number }; selection: Selection; onSelect: (s: Selection) => void;
-  stage: (o: Operation) => void; disabled: boolean; playing: boolean; video?: React.ReactNode; /** moves the overlay between two updates of the page */ clock?: React.RefObject<((time: number) => void) | null>;
+  stage: (o: Operation) => void; disabled: boolean; playing: boolean; /** shows where words stay readable, and the middle */ guides?: boolean; video?: React.ReactNode; /** moves the overlay between two updates of the page */ clock?: React.RefObject<((time: number) => void) | null>;
 }) {
   const size = SIZES[plan.aspect], frame = useRef<HTMLIFrameElement>(null), box = useRef<HTMLDivElement>(null);
   const [doc, setDoc] = useState(""), [ready, setReady] = useState(false), [failed, setFailed] = useState(""), [boxes, setBoxes] = useState<Box[]>([]), [images, setImages] = useState<Record<string, string>>({}), [fit, setFit] = useState(1);
@@ -109,14 +109,35 @@ export function Canvas({ url, plan, saved, media, at, selection, onSelect, stage
   };
   const pick = (b: Box) => onSelect(b.layer === "captions" ? { kind: "line", clip: clip.id, line: b.line! } : b.layer === "graphics" ? { kind: "graphics", clip: clip.id } : b.layer === "endcard" ? { kind: "endcard" } : b.layer === "brand" ? { kind: "brand" } : { kind: "layer", id: b.layer });
   const isPicked = (b: Box) => selection.kind === "layer" ? selection.id === b.layer : selection.kind === "line" ? b.layer === "captions" && selection.line === b.line : selection.kind === b.layer;
+  const [middle, setMiddle] = useState({ x: false, y: false }), safe = size.height > size.width ? SAFE.vertical : SAFE.other;
   const press = (b: Box, kind: "move" | "size") => (e: React.PointerEvent<HTMLElement>) => { pick(b); if (!movable(b)) return; e.stopPropagation(); e.currentTarget.setPointerCapture(e.pointerId); drag.current = { x: e.clientX, y: e.clientY, from: b, kind, to: mover(b) }; };
   const move = (e: React.PointerEvent) => {
     const d = drag.current;
     if (!d) return;
-    const dx = (e.clientX - d.x) / (size.width * fit), dy = (e.clientY - d.y) / (size.height * fit);
+    let dx = (e.clientX - d.x) / (size.width * fit), dy = (e.clientY - d.y) / (size.height * fit);
     if (Math.abs(dx) + Math.abs(dy) < 0.004) return;
+    if (d.kind === "move") {
+      // The middle of a thing settles on the middle of the picture. Alt lets it go free.
+      const cx = (d.from.x + d.from.w / 2) / size.width + dx - 0.5, cy = (d.from.y + d.from.h / 2) / size.height + dy - 0.5, x = !e.altKey && Math.abs(cx) < 0.012, y = !e.altKey && Math.abs(cy) < 0.008;
+      if (x) dx -= cx;
+      if (y) dy -= cy;
+      setMiddle(m => m.x === x && m.y === y ? m : { x, y });
+    }
     const o = d.kind === "move" ? d.to(dx, dy, 1) : d.to(0, 0, Math.max(0.2, 1 + (dx * size.width) / Math.max(20, d.from.w)));
     if (o) stage(o);
+  };
+  const drop = () => { drag.current = undefined; turn.current = undefined; setMiddle(m => m.x || m.y ? { x: false, y: false } : m); };
+  /** Turning a title or picture around its middle. It settles on every 45 degrees. */
+  const turn = useRef<{ cx: number; cy: number; off: number; id: string }>(undefined);
+  const angle = (e: React.PointerEvent, cx: number, cy: number) => (Math.atan2(e.clientY - cy, e.clientX - cx) * 180) / Math.PI;
+  const startTurn = (b: Box, now: number) => (e: React.PointerEvent<HTMLElement>) => { const r = box.current!.getBoundingClientRect(), cx = r.left + (b.x + b.w / 2) * fit, cy = r.top + (b.y + b.h / 2) * fit; e.stopPropagation(); e.currentTarget.setPointerCapture(e.pointerId); turn.current = { cx, cy, off: now - angle(e, cx, cy), id: b.layer }; };
+  const turning = (e: React.PointerEvent) => {
+    const t = turn.current;
+    if (!t) return;
+    let a = ((angle(e, t.cx, t.cy) + t.off + 540) % 360) - 180;
+    const even = Math.round(a / 45) * 45;
+    if (!e.altKey && Math.abs(a - even) < 4) a = even;
+    stage({ op: "layer_edit", layer: t.id, rotation: Math.round(a) });
   };
   const nudge = (b: Box) => (e: React.KeyboardEvent) => {
     const by = e.shiftKey ? 0.05 : 0.01, d = ({ ArrowLeft: [-by, 0], ArrowRight: [by, 0], ArrowUp: [0, -by], ArrowDown: [0, by] } as Record<string, [number, number]>)[e.key], grow = e.key === "+" || e.key === "=" ? 1.05 : e.key === "-" ? 1 / 1.05 : 1;
@@ -127,17 +148,24 @@ export function Canvas({ url, plan, saved, media, at, selection, onSelect, stage
   };
 
   return (
-    <div className="flex justify-center">
-      <div ref={box} data-testid="canvas" data-ready={ready && (!wantedStill || still === wantedStill)} role="group" aria-label="Canvas" className="relative overflow-hidden rounded-lg bg-black" style={{ aspectRatio: `${size.width}/${size.height}`, width: `min(100%, ${Math.round(34 * (size.width / size.height) * 16)}px)` }}>
+    <div className="stage-box flex items-center justify-center">
+      <div ref={box} data-testid="canvas" data-ready={ready && (!wantedStill || still === wantedStill)} role="group" aria-label="Canvas" className="relative shrink-0 overflow-hidden bg-black" style={{ aspectRatio: `${size.width}/${size.height}`, width: `min(100cqw, calc(100cqh * ${size.width} / ${size.height}))` }}>
         {still && <img src={still} alt="" className="absolute inset-0 h-full w-full" />}
         {video}
         {doc && <iframe ref={frame} title="Captions and graphics" aria-hidden tabIndex={-1} sandbox="allow-scripts" srcDoc={doc} className="pointer-events-none absolute left-0 top-0 border-0" style={{ width: size.width, height: size.height, transform: `scale(${fit})`, transformOrigin: "0 0", colorScheme: "light", background: "transparent" }} />}
+        {guides && !playing && <div aria-hidden data-testid="guides" className="pointer-events-none absolute inset-0">
+          <div className="absolute border border-dashed border-white/60" style={{ left: `${safe.left * 100}%`, right: `${(1 - safe.right) * 100}%`, top: `${safe.top * 100}%`, bottom: `${(1 - safe.bottom) * 100}%` }} />
+          <div className="absolute inset-y-0 left-1/2 w-px bg-white/25" /><div className="absolute inset-x-0 top-1/2 h-px bg-white/25" />
+        </div>}
+        {middle.x && <div aria-hidden className="pointer-events-none absolute inset-y-0 left-1/2 z-10 w-px bg-accent" />}
+        {middle.y && <div aria-hidden className="pointer-events-none absolute inset-x-0 top-1/2 z-10 h-px bg-accent" />}
         {!playing && boxes.map(b => (
           <div key={`${b.layer}-${b.line ?? ""}`} className="absolute" style={{ left: b.x * fit, top: b.y * fit, width: b.w * fit, height: b.h * fit }}>
             <button type="button" data-box={b.layer} aria-pressed={isPicked(b)} aria-label={`${element(b)?.text ?? NAMES[b.layer] ?? "Picture"}${movable(b) ? ". Arrow keys move it, plus and minus resize it" : locked(b) ? ", locked" : ""}`}
               className={`absolute inset-0 touch-none rounded-sm border-2 ${isPicked(b) ? "border-accent" : "border-transparent hover:border-white/50"} ${movable(b) ? "cursor-move" : "cursor-pointer"}`}
-              onPointerDown={press(b, "move")} onPointerMove={move} onPointerUp={() => { drag.current = undefined; }} onPointerCancel={() => { drag.current = undefined; }} onKeyDown={nudge(b)} />
-            {isPicked(b) && movable(b) && <span aria-hidden data-handle={b.layer} className="absolute -bottom-2 -right-2 h-4 w-4 cursor-nwse-resize touch-none rounded-full border-2 border-accent bg-white" onPointerDown={press(b, "size")} onPointerMove={move} onPointerUp={() => { drag.current = undefined; }} onPointerCancel={() => { drag.current = undefined; }} />}
+              onPointerDown={press(b, "move")} onPointerMove={move} onPointerUp={drop} onPointerCancel={drop} onKeyDown={nudge(b)} />
+            {isPicked(b) && movable(b) && <span aria-hidden data-handle={b.layer} className="absolute -bottom-2 -right-2 h-4 w-4 cursor-nwse-resize touch-none rounded-full border-2 border-accent bg-white" onPointerDown={press(b, "size")} onPointerMove={move} onPointerUp={drop} onPointerCancel={drop} />}
+            {isPicked(b) && movable(b) && element(b) && <span aria-hidden data-rotate={b.layer} className={`absolute left-1/2 h-4 w-4 -translate-x-1/2 cursor-grab touch-none rounded-full border-2 border-white bg-accent ${b.y * fit > 28 ? "-top-7" : "-bottom-7"}`} onPointerDown={startTurn(b, element(b)!.rotation ?? 0)} onPointerMove={turning} onPointerUp={drop} onPointerCancel={drop} />}
           </div>
         ))}
         {(failed || noStill) && <p role="alert" className="absolute inset-x-2 top-2 rounded bg-black/80 p-2 text-xs text-amber-300">{failed || "This moment of the footage could not be shown."}</p>}

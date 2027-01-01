@@ -1,14 +1,14 @@
 /** Feedback becomes a short list of typed operations applied to the existing timeline. Everything a
  *  request does not mention stays exactly as it was. */
 import { isDeepStrictEqual } from "node:util";
-import { keyword, phrases, sceneFor, type Context } from "./director.ts";
+import { keyword, phrases, sceneFor, trackFor, type Context } from "./director.ts";
 import { AppError } from "../store.ts";
 import { calloutsFor } from "./context.ts";
 import { cropFor, cuesFor, planDuration } from "./timeline.ts";
 import { fitTarget, sentences, type Segment, type Source } from "./select.ts";
 import { FLOATING } from "./scene-markup.ts";
 import { inRoman, linesFor, LONGEST, readable, recaption, timedWords } from "./written.ts";
-import type { CaptionStyle, Clip, ColorPreset, Cue, EditMedia, Element, Music, PlanBody, RemovalReason, SceneSpec } from "./types.ts";
+import type { Aspect, CaptionStyle, Clip, ColorPreset, Cue, EditMedia, Element, Music, PlanBody, RemovalReason, SceneSpec } from "./types.ts";
 
 export type Op =
   | { op: "removeClips"; clips: string[] }
@@ -37,6 +37,7 @@ export type Op =
   | { op: "zoom"; value: "none" | "punch" | "slow"; clips?: string[] }
   | { op: "speed"; value: number; clips?: string[] }
   | { op: "color"; preset: ColorPreset }
+  | { op: "aspect"; value: Aspect }
   | { op: "framing"; value: "fit" | "crop"; clips?: string[] }
   | { op: "audio"; normalize: boolean }
   | { op: "brand"; text: string | null }
@@ -55,7 +56,7 @@ export type Op =
 const round = (n: number) => Math.round(n * 1000) / 1000;
 /** Which layer an operation changes. A locked layer refuses it, whoever asks. */
 const LAYER: Partial<Record<Op["op"], string>> = {
-  ...Object.fromEntries(["removeClips", "trimClip", "cutRange", "cutSource", "split", "keyframes", "move", "restore", "transition", "transitionAt", "zoom", "speed", "color", "framing", "targetDuration", "broll"].map(o => [o, "video"])),
+  ...Object.fromEntries(["removeClips", "trimClip", "cutRange", "cutSource", "split", "keyframes", "move", "restore", "transition", "transitionAt", "zoom", "speed", "color", "aspect", "framing", "targetDuration", "broll"].map(o => [o, "video"])),
   ...Object.fromEntries(["captions", "captionText", "captionEdit", "captionAdd", "tidyCaptions", "lines"].map(o => [o, "captions"])),
   ...Object.fromEntries(["visual", "scene", "layout", "hook", "cta", "sceneStyle", "callouts"].map(o => [o, "graphics"])),
   brand: "brand", audio: "audio", volume: "audio", sound: "audio", music: "music",
@@ -359,6 +360,16 @@ export function applyOps(input: PlanBody, ops: Op[], sources: Source[], about = 
     } else if (o.op === "color") {
       body.color = o.preset;
       changes.push(`Colour: ${o.preset}`);
+    } else if (o.op === "aspect") {
+      // The same cuts in another shape: each clip is framed anew around the speaker, everything placed by hand keeps its share of the frame.
+      body.aspect = o.value;
+      for (const c of body.clips) {
+        const { media, analysis } = by.get(c.mediaId)!;
+        if (c.framing === "crop") c.cropX = cropFor(media, analysis, o.value, c.start, c.end);
+        const track = c.framing === "crop" && c.track ? trackFor(media, analysis, c, o.value) : undefined;
+        if (track) c.track = track; else delete c.track;
+      }
+      changes.push(`Format ${o.value}`);
     } else if (o.op === "framing") {
       for (const c of pick(o.clips)) {
         const { media, analysis } = by.get(c.mediaId)!;

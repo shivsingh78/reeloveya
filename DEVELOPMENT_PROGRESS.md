@@ -1,5 +1,5 @@
 # Development progress
-Roadmap to an installable Windows video editor. Branch `feat/hybrid-manual-editor`. Nothing is pushed.
+Roadmap to an installable Windows video editor. Branch `feat/professional-ai-studio`. Nothing is pushed.
 
 | # | Phase | State | Commits |
 |---|---|---|---|
@@ -10,9 +10,46 @@ Roadmap to an installable Windows video editor. Branch `feat/hybrid-manual-edito
 | 4 | SQLite store, persistent jobs | Done; **the real data has not been moved** (needs the owner's yes) | `258bb24` |
 | 5 | Bulk editing, review gallery | Done, with generated footage only | `db7d503` |
 | 6 | Visual and audio quality checks | Done; the AI look has met stand-in services only | `badc3bd` |
-| 7 | Electron app | Begun: the engine runs natively on Windows. The window itself waits for the Electron download | `8289b9a` |
-| 8 | Windows installer | Not started | |
-| 9 | Clean-machine and acceptance tests | Not started | |
+| 7 | Electron app | Built. Its packed contents pass on Windows; **the real window has never been opened** (see below) | `8cc25d3` `74dc062` `625f26d` |
+| 8 | Windows installer | Built, unsigned, checksum verified; **never run**. Older than the studio work below | `625f26d` |
+| 9 | Clean-machine and acceptance tests | Not started: needs a signed build or a test computer | `c0e925c` |
+
+## Studio roadmap (2027-01-01)
+| Step | What | State |
+|---|---|---|
+| 1 | Workspace and timeline | Done, tested with generated footage |
+| 2 | Free video and sound tracks | Next |
+| 3 | Motion engine: keyframes with easing, masks, blur, LUT, noise reduction | Not started |
+| 4 | 20 or more original templates | Not started |
+| 5 | Pictures chosen by meaning, generated assets, reference styles | Not started |
+| 6 | AI Director inside the app, more MCP tools | Not started |
+| 7 | Creative quality judged apart from technical quality | Not started |
+| 8 | IMG_7417 against version 22, then other real videos | Not started |
+| 9 | New Windows installer | Not started |
+
+### Step 1: workspace and timeline
+- One window instead of a long page: library, effects, scenes and style on the left, the picture in the middle, assistant,
+  properties and review on the right, the timeline below. Panels are resized and remembered. Tabs for open projects, fullscreen.
+- Timeline: stills and sound drawings, trimming, reordering, moving layers, captions and zoom keyframes with the mouse, snapping
+  to words and cuts, zoom at the pointer, frame by frame, lock, mute and hide per track.
+- Library with search, filters, import and drag to the picture. Camera moves, transitions and colours with one click.
+- Format 9:16, 1:1 or 16:9 for a whole video, as an operation shared with MCP.
+- Previews in full size (1080p) besides the quick 540p. Generated 7.6 s video, two runs: 7 to 8 s quick, 10 to 14 s full size. An export
+  can reuse the clips of a full-size preview.
+- The assistant panel is still the earlier request box shown as a conversation. Streaming belongs to step 6.
+- Found by looking at it and fixed: a picker that took a whole row; notices that moved the editor after each change.
+- Not done: a choice of easing (step 3); touch screens untried; not yet tried on the owner's real footage.
+
+Tests on this step: unit 190 of 190; browser 251 of 251 in eight existing suites, 16 of 16 provider checks, and a new suite
+`test:studio` (43 of 43) that drags with a real mouse and checks the stored timeline and the rendered file. Model requests during manual
+editing: 0. Models and speech recognition were stand-ins; rendering was real.
+
+### Windows build 0.1.0 (from `625f26d`)
+- `C:\ReeloveyaBuild\release\Reeloveya-Setup-0.1.0.exe`, 384,809,936 bytes, SHA-256
+  `d32523adf72d1e42f10c632ac8a18f52078860c3304a0cdd775de886014fbe9c`.
+- 53 of 53 checks passed on its unpacked contents on Windows, with a stand-in for the Electron window.
+- Smart App Control refuses unsigned programs on the owner's laptop and stays on. `docs/SIGNING.md` lists what signing needs;
+  `desktop/vm/` prepares a separate test computer, which still needs a Windows image.
 
 ## Phases 1 and 2
 - One interface for Ollama, OpenAI and Anthropic (`lib/ai/registry.ts`). No fallback from one to another, and no dearer model
@@ -130,4 +167,4 @@ Not checked: lips against words, spelling, taste, and sound by ear.
 - A yes to move the real data into SQLite, with the app stopped.
 - A key and a budget for a first real request; permission to send a real transcript.
 - At least four more real videos for the comparison.
-- Running the installer on Windows.
+- Running the installer on Windows: a signing certificate, or a test computer or Windows image.

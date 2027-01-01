@@ -1,16 +1,16 @@
 /** One clean picture of the speaker as a clip shows it, for the editor's canvas. Cut, cropped and zoomed by the renderer's
  *  own filters; the editor draws captions and graphics over it with the renderer's own markup. */
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Principal } from "../auth.ts";
 import { config } from "../env.ts";
 import { ffmpegPath, run } from "../render/probe.ts";
 import { AppError, newId, repo } from "../store.ts";
-import { INPUT_GUARD } from "./media.ts";
+import { AUDIO_GUARD, INPUT_GUARD } from "./media.ts";
 import { clipFilter, mediaPath, projectDir } from "./render.ts";
 import { owned } from "./service.ts";
-import { FPS, heldAt, SIZES } from "./timeline.ts";
+import { FPS, heldAt, SIZES, stripOf, WAVE } from "./timeline.ts";
 import { planAt } from "./versions.ts";
 
 let line: Promise<unknown> = Promise.resolve();
@@ -66,3 +66,43 @@ export async function playable(who: Principal, projectId: string, mediaId: strin
   return undefined;
 }
 const broken = new Map<string, string>();
+
+/** What the timeline draws of a file: "strip", one picture with small stills at even distances, or "wave", how loud each
+ *  moment is, one byte for each. Made once per file and only ever looked at; nothing is rendered from it. */
+export async function glimpse(who: Principal, projectId: string, mediaId: string, kind: "strip" | "wave"): Promise<string> {
+  const db = await repo.read();
+  owned(db, who, projectId);
+  const m = db.editMedia.find(x => x.id === mediaId && x.projectId === projectId);
+  if (!m || (kind === "strip" ? m.role === "music" || !m.probe.duration : !m.probe.hasAudio)) throw new AppError("File not found", 404);
+  const dir = path.join(projectDir(projectId), "proxies"), file = path.join(dir, `${m.sha256}.${kind === "strip" ? "jpg" : "wave"}`);
+  if (existsSync(file)) return file;
+  const make = line.then(async () => {
+    if (existsSync(file)) return;
+    mkdirSync(dir, { recursive: true });
+    const id = newId(), tmp = path.join(dir, `.${id}.jpg`), raw = path.join(dir, `.${id}.pcm`), input = ["-v", "error", "-y", "-threads", "2"];
+    try {
+      if (kind === "strip") {
+        const s = stripOf(m.probe), copy = path.join(dir, `${m.sha256}.mp4`), small = existsSync(copy);
+        // Long or large recordings are read at their key frames only, which is many times faster.
+        const quick = !small && m.probe.duration * m.probe.width * m.probe.height > 60 * 1920 * 1080 ? ["-skip_frame", "nokey"] : [];
+        await run(ffmpegPath(), [...input, ...quick, ...INPUT_GUARD, "-i", small ? copy : mediaPath(m), "-an", "-frames:v", "1", "-vf", `fps=1/${s.every}:start_time=0,scale=${s.width}:${s.height},tpad=stop=${s.columns}:stop_mode=clone,tile=${s.columns}x${s.rows}`, "-q:v", "5", tmp], { timeout: 300_000 });
+        renameSync(tmp, file);
+      } else {
+        await run(ffmpegPath(), [...input, ...(m.role === "music" ? AUDIO_GUARD : INPUT_GUARD), "-i", mediaPath(m), "-vn", "-map", "0:a:0", "-af", "aresample=8000:async=1:first_pts=0", "-ac", "1", "-f", "s16le", raw], { timeout: 300_000 });
+        const step = 8000 / WAVE, out: number[] = [];
+        let peak = 0, n = 0, odd: Buffer = Buffer.alloc(0);
+        for await (const part of createReadStream(raw)) {
+          const b = Buffer.concat([odd, part as Buffer]), whole = b.length - (b.length % 2);
+          for (let i = 0; i < whole; i += 2) { peak = Math.max(peak, Math.abs(b.readInt16LE(i))); if (++n === step) { out.push(Math.round((Math.min(32767, peak) / 32767) * 255)); peak = n = 0; } }
+          odd = b.subarray(whole);
+        }
+        if (n) out.push(Math.round((Math.min(32767, peak) / 32767) * 255));
+        writeFileSync(tmp, Buffer.from(out));
+        renameSync(tmp, file);
+      }
+    } finally { for (const f of [tmp, raw]) rmSync(f, { force: true }); }
+  });
+  line = make.catch(() => {});
+  await make;
+  return file;
+}

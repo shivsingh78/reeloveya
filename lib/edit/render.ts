@@ -218,7 +218,7 @@ async function levelled(voice: string[], clips: Clip[], work: string): Promise<s
   return file;
 }
 
-export type Profile = "preview" | "export";
+export type Profile = "preview" | "sharp" | "export"; // sharp: a preview in the size of the export, so its clips are there when that is made
 /** Preview is small and quick; the export is full HD, or 4K when the footage and the frame both are. */
 export function outputSize(plan: Pick<EditPlan, "aspect" | "sources">, media: EditMedia[], profile: Profile) {
   const base = SIZES[plan.aspect];
@@ -230,7 +230,7 @@ export function outputSize(plan: Pick<EditPlan, "aspect" | "sources">, media: Ed
 export async function renderPlan(plan: EditPlan, media: EditMedia[], jobId: string, profile: Profile, progress: (text: string) => Promise<unknown> = async () => {}) {
   validatePlan(planBody(plan), plan.projectId, media); // again: stored data is not trusted blindly
   const size = outputSize(plan, media, profile);
-  const dir = projectDir(plan.projectId), work = path.join(dir, "work", jobId), published = path.join(dir, `${profile}s`);
+  const dir = projectDir(plan.projectId), work = path.join(dir, "work", jobId), published = path.join(dir, profile === "export" ? "exports" : "previews");
   try {
     for (const d of [work, published]) mkdirSync(d, { recursive: true });
     const sources = new Map(media.filter(m => plan.sources.includes(m.id)).map(m => [m.id, m]));
@@ -299,7 +299,7 @@ export async function renderPlan(plan: EditPlan, media: EditMedia[], jobId: stri
     if (music && (!existsSync(mediaPath(music)) || (await sha256(mediaPath(music))) !== music.sha256)) throw new Error(`The sound ${music.name} is missing or has changed.`);
     const sound = needsMix(plan) ? await mixed(level, plan, music ? mediaPath(music) : undefined, work) : level;
     await ffmpeg([...parts.flatMap(p => ["-i", p]), ...sound, "-filter_complex", joinFilter(plan.clips, "video"), "-map", "[vout]", "-map", `${parts.length}:a`,
-      ...pre(), "-preset", profile === "export" ? "medium" : "veryfast", "-crf", profile === "export" ? "18" : "27", "-g", String(FPS),
+      ...pre(), "-preset", profile === "export" ? "medium" : "veryfast", "-crf", profile === "export" ? "18" : profile === "sharp" ? "22" : "27", "-g", String(FPS),
       "-c:a", "aac", "-b:a", profile === "export" ? "192k" : "128k", "-movflags", "+faststart", tmp]);
 
     await progress("Checking the output");

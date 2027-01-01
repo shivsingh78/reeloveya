@@ -33,12 +33,12 @@ import type { AiReport, EditJob, EditJobKind, EditMedia, EditPlan, MediaAnalysis
 const MAX_ATTEMPTS = 2, QUEUE = "edit";
 const active = (j: EditJob) => j.status === "queued" || j.status === "running";
 
-export interface JobInput { planVersion?: number; feedback?: string; key?: string; timeline?: boolean }
+export interface JobInput { planVersion?: number; feedback?: string; key?: string; timeline?: boolean; sharp?: boolean }
 export const sheetFile = (j: Pick<EditJob, "id" | "projectId">, n: number) => path.join(projectDir(j.projectId), "previews", `${path.basename(j.id)}.sheet${n}.jpg`);
 const output = (j: EditJob) => path.join(projectDir(j.projectId), `${j.kind}s`, j.file ?? "");
 
 export async function startJob(who: Principal, projectId: string, kind: EditJobKind, input: number | JobInput = {}): Promise<EditJob> {
-  const { planVersion, feedback, key, timeline } = typeof input === "number" ? { planVersion: input } as JobInput : input;
+  const { planVersion, feedback, key, timeline, sharp } = typeof input === "number" ? { planVersion: input } as JobInput : input;
   await reconcileEdits();
   const job = await repo.update(db => {
     owned(db, who, projectId);
@@ -62,7 +62,7 @@ export async function startJob(who: Principal, projectId: string, kind: EditJobK
       if (planVersion !== latestVersion(db, projectId))
         throw new AppError("A newer version exists. Reload and give feedback on the latest one.", 409);
     }
-    const same = db.editJobs.filter(j => j.projectId === projectId && j.kind === kind && (kind === "analyze" || kind === "plan" || j.planVersion === planVersion));
+    const same = db.editJobs.filter(j => j.projectId === projectId && j.kind === kind && (kind === "analyze" || kind === "plan" || j.planVersion === planVersion) && !!j.sharp === !!sharp);
     const running = same.find(active);
     if (running) {
       if (kind === "revise" && running.feedback !== text) throw new AppError("Another change to this version is still being applied", 409);
@@ -73,7 +73,7 @@ export async function startJob(who: Principal, projectId: string, kind: EditJobK
     const done = kind === "preview" || kind === "export" ? same.find(j => j.status === "completed" && j.file && existsSync(output(j))) : undefined;
     if (done) return done;
     if (db.editJobs.filter(active).length >= 5) throw new AppError("The queue is full. Wait for a job to finish.", 429);
-    const j: EditJob = { id: newId(), projectId, kind, status: "queued", createdAt: now(), attempts: 0, progress: "Waiting", planVersion, baseVersion: kind === "revise" ? planVersion : kind === "compose" || kind === "plan" ? latestVersion(db, projectId) : undefined, feedback: text, key, ...(timeline ? { timeline } : {}) };
+    const j: EditJob = { id: newId(), projectId, kind, status: "queued", createdAt: now(), attempts: 0, progress: "Waiting", planVersion, baseVersion: kind === "revise" ? planVersion : kind === "compose" || kind === "plan" ? latestVersion(db, projectId) : undefined, feedback: text, key, ...(timeline ? { timeline } : {}), ...(sharp ? { sharp: true as const } : {}) };
     db.editJobs.push(j);
     return j;
   });
@@ -409,7 +409,7 @@ async function runJob(id: string, signal: AbortSignal) {
       if (job.kind === "export") requireApproval(db, job.projectId, job.planVersion!);
       if (aiChoice() === "ollama") await unloadOllama();
       const plan = planAt(db, job.projectId, job.planVersion!);
-      const made = await renderPlan(plan, db.editMedia.filter(m => m.projectId === job.projectId), id, job.kind as "preview" | "export", note);
+      const made = await renderPlan(plan, db.editMedia.filter(m => m.projectId === job.projectId), id, job.kind === "export" ? "export" : job.sharp ? "sharp" : "preview", note);
       await note("Reviewing the finished video");
       const file = output({ ...job, file: made.file }), media = db.editMedia.filter(m => m.projectId === job.projectId);
       const { findings, score } = await review(file, planBody(plan), sourcesOf(db, job.projectId), plan.ai, media, mediaPath);

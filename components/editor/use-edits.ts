@@ -102,7 +102,8 @@ export function useEdits(url: string, newest: EditPlan | undefined, saved: () =>
     window.addEventListener("beforeunload", ask);
     return () => window.removeEventListener("beforeunload", ask);
   }, [pending]);
-  useEffect(() => () => clearTimeout(timer.current), []);
+  // Going to another project does not lose what was waiting for its pause.
+  useEffect(() => () => { clearTimeout(timer.current); if (now.current.pending) void again.current(); }, []);
 
   const plan = useMemo(() => newest && (pending ? withDraft(newest, pending.ops) : newest), [newest, pending]);
   return { plan, pending: pending?.ops ?? [], state, problem, stage, run, flush, release, discard, insist };

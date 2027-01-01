@@ -8,7 +8,7 @@ import { INPUT_GUARD } from "./media.ts";
 import { CAPTION_SIZE, captionTop, drawn, FLOATING, PANEL, stage } from "./scene-markup.ts";
 import type { Source } from "./select.ts";
 import { contentWords, cueWords, sameWord } from "./sound.ts";
-import { FPS, overlaysFor, place, SIZES, type Placed } from "./timeline.ts";
+import { FPS, overlaysFor, place, SAFE, SIZES, type Placed } from "./timeline.ts";
 import type { Clip, EditMedia, PlanBody } from "./types.ts";
 
 type Found = Omit<Finding, "scene" | "time"> & { clip: string; time: number };
@@ -102,7 +102,6 @@ export async function contactSheets(file: string, plan: PlanBody, to: (n: number
 // ---- layout and words: these need only the plan ------------------------------------------------------------------------
 type Box = { left: number; right: number; top: number; bottom: number };
 /** What the platforms draw over a vertical video themselves: name, buttons and the description. */
-const SAFE = { vertical: { left: 0.03, right: 0.97, top: 0.05, bottom: 0.86 }, other: { left: 0.02, right: 0.98, top: 0.02, bottom: 0.97 } };
 const letters = (s: string) => [...s.replace(/\p{Mn}/gu, "")].length;
 /** Where a line of captions is drawn, as shares of the frame. Widths are estimated on the wide side. */
 export function captionBox(c: Clip, plan: PlanBody, text: string): Box {

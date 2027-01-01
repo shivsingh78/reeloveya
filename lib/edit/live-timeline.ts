@@ -124,6 +124,7 @@ function translate(o: Operation, body: PlanBody, sources: Source[], media: EditM
     case "transition": return [{ op: "transition", type: o.type, clips: many(o.clips) }];
     case "speed": return [{ op: "speed", value: o.value, clips: many(o.clips) }];
     case "color": return [{ op: "color", preset: o.preset }];
+    case "aspect": return [{ op: "aspect", value: o.value }];
     case "framing": return [{ op: "framing", value: o.value, clips: many(o.clips) }];
     case "brand": return [{ op: "brand", text: o.text || null }];
     default: return [];

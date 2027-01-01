@@ -6,9 +6,19 @@ export const FPS = 30;
 export const MAX_CLIPS = 80;
 const round = (n: number) => Math.round(n * 1000) / 1000;
 export const SIZES: Record<Aspect, { width: number; height: number }> = { "9:16": { width: 540, height: 960 }, "1:1": { width: 540, height: 540 }, "16:9": { width: 960, height: 540 } };
+/** Where words are not covered by the buttons and texts of the apps that show the video. */
+export const SAFE = { vertical: { left: 0.03, right: 0.97, top: 0.05, bottom: 0.86 }, other: { left: 0.02, right: 0.98, top: 0.02, bottom: 0.97 } };
 export const frameCount = (c: Clip) => Math.max(1, Math.round(((c.end - c.start) / (c.speed ?? 1) + (c.tail ?? 0)) * FPS));
 /** Output length: each crossfade overlaps two clips. */
 export const planDuration = (clips: Clip[]) => clips.reduce((n, c) => n + frameCount(c) / FPS - (c.transition.type === "crossfade" ? c.transition.duration : 0), 0);
+
+/** Loudness values for each second of sound, for drawing. */
+export const WAVE = 50;
+/** How the small stills of a recording are laid out in their one picture: one every so many seconds, row by row. */
+export function stripOf(probe: { duration: number; width: number; height: number }) {
+  const count = Math.max(1, Math.min(120, Math.ceil(probe.duration))), every = Math.round((probe.duration / count) * 1000) / 1000, height = 64, columns = Math.min(10, count);
+  return { count, every, columns, rows: Math.ceil(count / columns), height, width: Math.max(16, Math.min(160, Math.round((height * probe.width) / probe.height / 2) * 2)) };
+}
 
 export interface Placed { c: Clip; i: number; from: number; length: number }
 /** Where each clip sits in the finished video. */

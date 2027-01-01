@@ -65,7 +65,7 @@ export async function listProjects(who: Principal) {
 }
 
 /** What the history list needs to know about a version. */
-export const summary = ({ id, version, createdAt, planner, parentVersion, changes, stage, restores, redo }: EditPlan): PlanSummary => ({ id, version, createdAt, planner, parentVersion, changes, stage, restores, redo });
+export const summary = ({ id, version, createdAt, planner, parentVersion, changes, stage, restores, redo, feedback }: EditPlan): PlanSummary => ({ id, version, createdAt, planner, parentVersion, changes, stage, restores, redo, feedback });
 
 export async function projectDetail(who: Principal, projectId: string) {
   const db = await repo.read();

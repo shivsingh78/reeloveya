@@ -80,6 +80,7 @@ try {
   await page.evaluate(() => { window.sameTab = true; });
   const see = async (locator, seconds = 10) => { try { await locator.first().waitFor({ state: "visible", timeout: seconds * 1000 }); return true; } catch { return false; } };
   const version = n => page.locator(`ol[aria-label="Timeline"][data-version="${n}"]`), btn = name => page.getByRole("button", { name, exact: true });
+  const view = id => page.locator(`[data-view="${id}"]`).click();
   check(await see(page.getByText("Live", { exact: true })), "the editor says it is connected");
 
   const job = async (c, id, seconds = 200) => { const end = Date.now() + seconds * 1000; let j; do { j = await c.call("get_job_status", { job_id: id, wait_seconds: 20 }); } while (Date.now() < end && ["queued", "running"].includes(j.status)); return j; };
@@ -87,6 +88,7 @@ try {
   check((await job(old, analysis.job_id)).status === "completed", "analysis runs without permission to share: it stays here");
   check(await see(version(1)), "the first timeline appears in the open editor");
   check(/not allowed AI apps/.test((await old.call("get_timeline", { project_id })).refused), "but nothing can be read before the owner allows it");
+  await page.getByText("What AI may see").click();
   await page.getByLabel(/Share the transcript/).check();
   await btn("Save access").click();
   check(await see(page.getByText(/Allowed since/)), "the owner allows it in the editor");
@@ -122,6 +124,7 @@ try {
   check(later.version === 5, "the store survived the kill", later.refused ?? "");
   check(await see(version(5), 20) && await see(page.getByText("Live", { exact: true }), 20), "the editor catches up by itself");
 
+  if (await page.locator('[data-view="transcript"]').count()) await view("transcript");
   const line = page.getByLabel(/^Words at /).first();
   if (await line.count()) {
     await line.fill("Number every single invoice");
@@ -131,6 +134,7 @@ try {
   } else await modern.call("apply_timeline_operations", { project_id, base_version: 5, operations: [{ op: "zoom", value: "punch", clips: ["c1"] }] });
   check(await see(version(6)), "and the new version is one click away");
 
+  await view("preview");
   const first = await old.call("render_preview", { project_id });
   const stopped = await old.call("cancel_job", { job_id: first.job_id });
   check(stopped.status === "cancelled", "a preview can be cancelled");
