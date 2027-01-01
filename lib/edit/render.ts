@@ -1,4 +1,5 @@
 /** Executes a validated plan. Sources are only read; every argument is passed as a list, never through a shell. */
+import { soundtrack } from "./soundtrack.ts";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -203,10 +204,10 @@ export async function loudnessOf(file: string): Promise<number> {
 
 /** One pass of loudnorm lands about 1 LU low on short speech, so its result is measured and the rest is made up with
  *  a plain gain under a peak limiter. */
-async function levelled(parts: string[], clips: Clip[], work: string): Promise<string> {
+async function levelled(voice: string[], clips: Clip[], work: string): Promise<string> {
   // loudnorm gives shifted times after a crossfade, and trimming by those would cut the end of the speech.
   const length = planDuration(clips).toFixed(6), first = path.join(work, "level0.wav");
-  await ffmpeg([...parts.flatMap(p => ["-i", p]), "-filter_complex", `${joinFilter(clips, "audio")};[aout]highpass=f=70,loudnorm=I=${LOUDNESS}:TP=-1.5:LRA=11,aresample=48000,asetpts=N/SR/TB,apad,atrim=duration=${length}[level]`, "-map", "[level]", "-c:a", "pcm_s24le", first]);
+  await ffmpeg([...voice, "-filter_complex", `[0:a]highpass=f=70,loudnorm=I=${LOUDNESS}:TP=-1.5:LRA=11,aresample=48000,asetpts=N/SR/TB,apad,atrim=duration=${length}[level]`, "-map", "[level]", "-c:a", "pcm_s24le", first]);
   let file = first, gain = 0, now = await loudnessOf(first);
   for (let i = 1; i <= 3 && Number.isFinite(now) && now > -40 && Math.abs(now - LOUDNESS) > 0.2; i++) {
     gain = Math.max(-6, Math.min(6, gain + LOUDNESS - now));
@@ -290,8 +291,9 @@ export async function renderPlan(plan: EditPlan, media: EditMedia[], jobId: stri
     const parts = jobsFor.map(j => j.file);
     await progress(profile === "export" ? "Joining and encoding the final video" : "Joining and encoding the preview");
     const tmp = path.join(work, "output.mp4");
-    const sound = plan.audio.normalize ? await levelled(parts, plan.clips, work) : undefined;
-    await ffmpeg([...parts.flatMap(p => ["-i", p]), ...(sound ? ["-i", sound] : []), "-filter_complex", joinFilter(plan.clips, sound ? "video" : undefined), "-map", "[vout]", "-map", sound ? `${parts.length}:a` : "[aout]",
+    const voice = await soundtrack(plan.clips, id => { const m = sources.get(id)!; return { file: mediaPath(m), hasAudio: !!m.probe.hasAudio }; }, work);
+    const sound = plan.audio.normalize ? ["-i", await levelled(voice, plan.clips, work)] : voice;
+    await ffmpeg([...parts.flatMap(p => ["-i", p]), ...sound, "-filter_complex", joinFilter(plan.clips, "video"), "-map", "[vout]", "-map", `${parts.length}:a`,
       ...pre(), "-preset", profile === "export" ? "medium" : "veryfast", "-crf", profile === "export" ? "18" : "27", "-g", String(FPS),
       "-c:a", "aac", "-b:a", profile === "export" ? "192k" : "128k", "-movflags", "+faststart", tmp]);
 
