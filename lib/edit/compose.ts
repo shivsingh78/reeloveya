@@ -1,5 +1,6 @@
 /** Draws every scene's graphics and captions with HyperFrames, all changed scenes in one browser session, as
  *  transparent frames that FFmpeg lays over the speaker. All text is escaped; markup and styles are only ours. */
+import { hyperframes } from "../programs.ts";
 import { copyFileSync, mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { config } from "../env.ts";
@@ -29,7 +30,7 @@ export async function renderScenes(segments: Segment[], size: { width: number; h
   copyFileSync(path.join(nm, "gsap/dist/gsap.min.js"), path.join(dir, "gsap.min.js"));
   const { html, frames } = sceneHtml(segments.map(s => ({ ...s, assets: s.assets.map(bring), still: s.still && bring(s.still), pictures: Object.fromEntries(Object.entries(s.pictures ?? {}).map(([id, p]) => [id, { ...p, src: bring(p.src) }])) })), size);
   writeFileSync(path.join(dir, "index.html"), html);
-  await run(path.join(nm, ".bin/hyperframes"), ["render", dir, "-o", out, "--format", "png-sequence", "--fps", String(FPS), "--workers", "1"], {
+  await run(...hyperframes(["render", dir, "-o", out, "--format", "png-sequence", "--fps", String(FPS), "--workers", "1"]), {
     timeout: config().render.timeoutSec * 1000, maxBuffer: 40 * 1024 * 1024,
     env: { ...process.env, HYPERFRAMES_FFMPEG_PATH: ffmpegPath(), HYPERFRAMES_FFPROBE_PATH: ffprobePath(), DO_NOT_TRACK: "1", HYPERFRAMES_NO_TELEMETRY: "1" },
   });

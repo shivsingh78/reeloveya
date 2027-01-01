@@ -10,8 +10,8 @@ Roadmap to an installable Windows video editor. Branch `feat/hybrid-manual-edito
 | 4 | SQLite store, persistent jobs | Done; **the real data has not been moved** (needs the owner's yes) | `258bb24` |
 | 5 | Bulk editing, review gallery | Done, with generated footage only | `db7d503` |
 | 6 | Visual and audio quality checks | Done; the AI look has met stand-in services only | `badc3bd` |
-| 7 | Electron app | Not started | |
-| 8 | Windows installer | Not started. Nothing has run natively on Windows | |
+| 7 | Electron app | Begun: the engine runs natively on Windows. The window itself waits for the Electron download | HASH7 |
+| 8 | Windows installer | Not started | |
 | 9 | Clean-machine and acceptance tests | Not started | |
 
 ## Phases 1 and 2
@@ -96,6 +96,14 @@ found captions of 0.08 to 0.24 s in two older versions and one cut it places ins
 
 Not checked: lips against words, spelling, taste, and sound by ear.
 
+## Phase 7, first part: the engine on Windows
+- Starting and stopping programs, finding FFprobe, reading approved folders and calling Python no longer assume Linux
+  (`lib/programs.ts`, `lib/live/work.ts`, `lib/mcp/access.ts`). On Windows an AI app cannot name a network address.
+- `tests/windows.ts` was run with Windows' own Node 26, FFmpeg 9.1 and a Chrome that was already there, without WSL: 5 of 5. It
+  rendered a video with English and Hindi captions and a graphic, reviewed it, stopped a running job, and stored a made-up key.
+- Not run on Windows yet: the app's pages, the database, speech recognition, batches, and anything on a PC without these programs.
+- The renderer fetches its own browser when there is none. The installer has to bring it, or the first render needs the internet.
+
 ## Test results
 2027-01-01, WSL laptop. Models, services and the transcriber were stand-ins; rendering and Windows encryption were real.
 
@@ -106,7 +114,8 @@ Not checked: lips against words, spelling, taste, and sound by ear.
 | `test:batch` / `test:memory` / `test:ai` / `test:providers` / `test:ollama:mock` | 19 / 18 / 28 / 16 / 14 checks, all pass |
 | `test:db`, PostgreSQL 17 in a throwaway container | 7 of 7, including recovery after a killed process |
 | Trial move of the real `db.json`, on a copy | Read back the same; the original was not touched |
-| Least free memory during the full run, two suites at a time | 2.2 GB |
+| `tests/windows.ts`, natively on Windows | 5 of 5 |
+| Least free memory during the full run, three suites at a time | 2.0 GB |
 | Typecheck, lint, build | Pass |
 | `npm audit --omit=dev` | 0 vulnerabilities |
 

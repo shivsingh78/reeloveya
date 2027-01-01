@@ -1,5 +1,6 @@
 /** Captions are drawn by HyperFrames as transparent full-frame images, one per line, then overlaid by FFmpeg.
  *  This keeps the bundled fonts and Devanagari shaping, which FFmpeg's own subtitle filter cannot load. */
+import { hyperframes } from "../programs.ts";
 import { copyFileSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { config } from "../env.ts";
@@ -43,7 +44,7 @@ export async function renderCaptions(items: Art[], size: { width: number; height
   for (const f of fontFiles("noto")) copyFileSync(path.join(nm, "@fontsource", FONTS.noto.pkg, "files", f), path.join(dir, "fonts", f));
   copyFileSync(path.join(nm, "gsap/dist/gsap.min.js"), path.join(dir, "gsap.min.js"));
   writeFileSync(path.join(dir, "index.html"), captionHtml(items, size, style));
-  await run(path.join(nm, ".bin/hyperframes"), ["render", dir, "-o", out, "--format", "png-sequence", "--fps", "24", "--workers", "1"], {
+  await run(...hyperframes(["render", dir, "-o", out, "--format", "png-sequence", "--fps", "24", "--workers", "1"]), {
     timeout: config().render.timeoutSec * 1000, maxBuffer: 20 * 1024 * 1024,
     env: { ...process.env, HYPERFRAMES_FFMPEG_PATH: ffmpegPath(), HYPERFRAMES_FFPROBE_PATH: ffprobePath(), DO_NOT_TRACK: "1", HYPERFRAMES_NO_TELEMETRY: "1" },
   });

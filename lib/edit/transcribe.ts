@@ -1,3 +1,4 @@
+import { pythonEnv } from "../programs.ts";
 import { existsSync, rmSync } from "node:fs";
 import path from "node:path";
 import { config } from "../env.ts";
@@ -50,7 +51,7 @@ export async function transcribe(file: string, work: string, language = "", name
     await run(ffmpegPath(), ["-v", "error", "-y", ...INPUT_GUARD, "-i", path.resolve(file), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav], { timeout: 600_000 });
     const { stdout, stderr } = await run(c.transcribePython, [path.join(process.cwd(), "scripts/transcribe.py"), wav, c.transcribeModel, String(c.threads), language], {
       timeout: c.transcribeTimeoutSec * 1000, maxBuffer: 20 * 1024 * 1024,
-      env: { PATH: process.env.PATH, HOME: process.env.HOME, HF_HOME: process.env.HF_HOME, HF_HUB_OFFLINE: "1", HF_HUB_DISABLE_TELEMETRY: "1", PYTHONDONTWRITEBYTECODE: "1" } as unknown as NodeJS.ProcessEnv,
+      env: pythonEnv(),
     });
     const fixes: NonNullable<Transcript["fixes"]> = [];
     const segments = (JSON.parse(stdout) as Transcript["segments"]).filter(s => s.text && s.end > s.start).map(s => {

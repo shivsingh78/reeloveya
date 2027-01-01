@@ -1,3 +1,4 @@
+import { hyperframes } from "../programs.ts";
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { assetPath } from "../assets.ts";
@@ -64,7 +65,7 @@ export async function produce(render: Render, db: Database, options: { voice?: V
     const file = `${render.id}.mp4`;
     const out = path.join(dataDir(), "renders", file);
     const raw = preview ? path.join(work, "raw.mp4") : out;
-    await run(path.join(nm, ".bin/hyperframes"), ["render", work, "-o", raw, "--fps", preview ? "15" : "30", "--quality", preview ? "draft" : "high", "--workers", "4"], {
+    await run(...hyperframes(["render", work, "-o", raw, "--fps", preview ? "15" : "30", "--quality", preview ? "draft" : "high", "--workers", "4"]), {
       timeout: c.render.timeoutSec * 1000, maxBuffer: 20 * 1024 * 1024,
       env: { ...process.env, HYPERFRAMES_FFMPEG_PATH: ffmpegPath(), HYPERFRAMES_FFPROBE_PATH: ffprobePath(), DO_NOT_TRACK: "1", HYPERFRAMES_NO_TELEMETRY: "1" },
     });

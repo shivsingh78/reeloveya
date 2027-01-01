@@ -317,7 +317,7 @@ export async function renderPlan(plan: EditPlan, media: EditMedia[], jobId: stri
     prune(cache);
     return { file, info: { width: info.width!, height: info.height!, duration: info.duration, sizeBytes: info.sizeBytes, hasAudio: info.hasAudio, ...quality, reusedClips: plan.clips.length - missing.length } };
   } finally {
-    rmSync(work, { recursive: true, force: true });
+    rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); // Windows keeps a file a moment after its program ended
   }
 }
 

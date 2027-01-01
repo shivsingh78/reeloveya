@@ -6,6 +6,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import path from "node:path";
 import { rateLimit, type Principal } from "../auth.ts";
 import { config } from "../env.ts";
+import { WINDOWS } from "../programs.ts";
 import { AppError, repo } from "../store.ts";
 
 export const tokenFile = (dir = config().storagePath) => path.join(dir, "mcp-token");
@@ -39,14 +40,15 @@ const inside = (dir: string, file: string) => { const r = path.relative(dir, fil
 export async function openAllowed(asked: string): Promise<{ handle: FileHandle; name: string }> {
   const dirs = config().mcpMediaDirs;
   if (!dirs.length) throw new AppError("No folder is approved for import. The owner approves one in Reeloveya under Settings, AI Integrations.", 403);
-  const drive = /^([A-Za-z]):[\\/](.*)$/.exec(asked), file = drive ? `/mnt/${drive[1].toLowerCase()}/${drive[2].replaceAll("\\", "/")}` : asked;
-  if (!path.isAbsolute(file) || file.includes("\0")) throw new AppError("Give the full path of the file");
+  const drive = /^([A-Za-z]):[\\/](.*)$/.exec(asked), file = drive && !WINDOWS ? `/mnt/${drive[1].toLowerCase()}/${drive[2].replaceAll("\\", "/")}` : asked;
+  // On Windows only drives: merely looking at \\\\server\\share would sign in to that server.
+  if ((WINDOWS && !drive) || !path.isAbsolute(file) || file.includes("\0")) throw new AppError("Give the full path of the file");
   // The same answer for "outside" and "not there", so the disk cannot be explored through this.
   const no = () => new AppError("That file is not in an approved folder, or does not exist. Approved folders are set by the owner in MCP_MEDIA_DIRS.", 403);
   const real = await realpath(file).catch(() => { throw no(); });
   const allowed = (await Promise.all(dirs.map(d => realpath(d).catch(() => "")))).filter(Boolean);
   if (!allowed.some(d => inside(d, real))) throw no();
-  const handle = await open(real, constants.O_RDONLY | constants.O_NOFOLLOW).catch(() => { throw no(); });
+  const handle = await open(real, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)).catch(() => { throw no(); });
   try {
     const [is, now] = [await handle.stat(), await stat(await realpath(file))];
     if (!is.isFile() || is.ino !== now.ino || is.dev !== now.dev || !allowed.some(d => inside(d, real))) throw no();

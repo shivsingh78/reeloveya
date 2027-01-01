@@ -2,12 +2,13 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
+import { killTree, killTreeNow, WINDOWS } from "../programs.ts";
 
 const g = globalThis as unknown as { rvWork?: { here: AsyncLocalStorage<AbortSignal>; jobs: Map<string, AbortController>; running: Set<number> } };
 const work = (g.rvWork ??= (() => {
   const running = new Set<number>();
   // They are in groups of their own, so a stopped server has to take them along.
-  process.on("exit", () => { for (const pid of running) try { process.kill(-pid, "SIGKILL"); } catch {} });
+  process.on("exit", () => { for (const pid of running) if (WINDOWS) killTreeNow(pid); else try { process.kill(-pid, "SIGKILL"); } catch {} });
   return { here: new AsyncLocalStorage<AbortSignal>(), jobs: new Map(), running };
 })());
 
@@ -44,13 +45,14 @@ export interface RunOptions { timeout?: number; maxBuffer?: number; env?: NodeJS
 export function runStoppable(file: string, args: string[], signal: AbortSignal, o: RunOptions = {}): Promise<{ stdout: any; stderr: any }> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) return reject(Object.assign(new Error("Cancelled"), { name: "AbortError" }));
-    const child = spawn(file, args, { env: o.env, cwd: o.cwd, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(file, args, { env: o.env, cwd: o.cwd, detached: !WINDOWS, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
     if (child.pid) work.running.add(child.pid);
     const out: Buffer[] = [], err: Buffer[] = [], limit = o.maxBuffer ?? 1024 * 1024;
     let size = 0, why: "timeout" | "output" | "cancel" | undefined, force: NodeJS.Timeout | undefined;
     const stop = (reason: NonNullable<typeof why>) => {
       if (why || !child.pid) return;
       why = reason;
+      if (WINDOWS) return killTree(child.pid);
       const members = family(child.pid);
       try { process.kill(-child.pid, "SIGTERM"); } catch {}
       // Chrome runs in a group of its own: whatever is left of the family is ended after a moment to clean up.
