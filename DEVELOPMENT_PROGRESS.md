@@ -10,7 +10,7 @@ Roadmap to an installable Windows video editor. Branch `feat/hybrid-manual-edito
 | 4 | SQLite store, persistent jobs | Done; **the real data has not been moved** (needs the owner's yes) | `258bb24` |
 | 5 | Bulk editing, review gallery | Done, with generated footage only | `db7d503` |
 | 6 | Visual and audio quality checks | Done; the AI look has met stand-in services only | `badc3bd` |
-| 7 | Electron app | Begun: the engine runs natively on Windows. The window itself waits for the Electron download | HASH7 |
+| 7 | Electron app | Begun: the engine runs natively on Windows. The window itself waits for the Electron download | `8289b9a` |
 | 8 | Windows installer | Not started | |
 | 9 | Clean-machine and acceptance tests | Not started | |
 
