@@ -10,6 +10,7 @@ const hooks = { english: "Quiet afternoons at your cafe?", hindi: "आपका 
 const scene = text => ({ narration: text, visual: "Counter close-up", onScreenText: text.slice(0, 40), stockQuery: "cafe counter" });
 export function answer(task, user) {
   if (task === "editplan") return { keep: [...user.matchAll(/"id":"(s\d+)"/g)].map(m => m[1]), captionPosition: "bottom", captionSize: "medium", transition: "crossfade", zoom: "none", rationale: "Keeps every segment in order." };
+  if (task === "look") return { notes: [{ scene: 1, text: "The caption touches the chin." }] };
   if (task === "agent") return { calls: [], done: true, summary: "Nothing to do in the stand-in." };
   if (task === "storyboard") return { beats: [...user.matchAll(/"n":(\d+)/g)].map(m => ({ n: Number(m[1]), template: "talk", title: "", items: [], highlight: "", picture: "", file: "", fullScreen: false })) };
   const language = /Language: (hindi|hinglish)/.exec(user)?.[1] ?? "english";
@@ -28,13 +29,14 @@ export async function startMockOllama({ model = "qwen3:4b-instruct", behave } = 
       const send = (status, body) => { res.writeHead(status, { "content-type": "application/json" }); res.end(typeof body === "string" ? body : JSON.stringify(body)); };
       if (req.url === "/api/tags") return send(200, { models: [{ name: model }] });
       const body = JSON.parse(raw);
+      if (req.url === "/api/show") return send(200, { capabilities: ["completion", "vision"] });
       requests.push(body);
       if (req.url === "/api/generate") return send(200, { done: true }); // unloading the model
       const b = behave?.(body) ?? {};
       if (b.drop) return res.socket.destroy();
       if (body.model !== model) return send(404, { error: `model '${body.model}' not found` });
       const props = Object.keys(body.format.properties);
-      const task = props.includes("calls") ? "agent" : props.includes("beats") ? "storyboard" : props.includes("keep") ? "editplan" : props.includes("category") ? "analyze" : props.includes("scenes") ? "script" : "scene";
+      const task = props.includes("notes") ? "look" : props.includes("calls") ? "agent" : props.includes("beats") ? "storyboard" : props.includes("keep") ? "editplan" : props.includes("category") ? "analyze" : props.includes("scenes") ? "script" : "scene";
       const text = b.text ?? JSON.stringify(answer(task, body.messages[1].content));
       setTimeout(() => send(b.status ?? 200, b.body ?? { message: { role: "assistant", content: text }, done: true, done_reason: "stop", prompt_eval_count: 500, eval_count: 200 }), b.delay ?? 0);
     });

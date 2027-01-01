@@ -12,6 +12,7 @@ import { detectFades, detectQuality, detectScenes, detectSilences, extractFrame,
 import { findSubject } from "./subject.ts";
 import { runAgent } from "./agent.ts";
 import { review } from "./critic.ts";
+import { contactSheets } from "./quality.ts";
 import { makePlan, planBody, validatePlan } from "./plan.ts";
 import { cuesFor, planDuration } from "./timeline.ts";
 import { keyword, phrases, trackFor } from "./director.ts";
@@ -33,6 +34,7 @@ const MAX_ATTEMPTS = 2, QUEUE = "edit";
 const active = (j: EditJob) => j.status === "queued" || j.status === "running";
 
 export interface JobInput { planVersion?: number; feedback?: string; key?: string; timeline?: boolean }
+export const sheetFile = (j: Pick<EditJob, "id" | "projectId">, n: number) => path.join(projectDir(j.projectId), "previews", `${path.basename(j.id)}.sheet${n}.jpg`);
 const output = (j: EditJob) => path.join(projectDir(j.projectId), `${j.kind}s`, j.file ?? "");
 
 export async function startJob(who: Principal, projectId: string, kind: EditJobKind, input: number | JobInput = {}): Promise<EditJob> {
@@ -409,8 +411,11 @@ async function runJob(id: string, signal: AbortSignal) {
       const plan = planAt(db, job.projectId, job.planVersion!);
       const made = await renderPlan(plan, db.editMedia.filter(m => m.projectId === job.projectId), id, job.kind as "preview" | "export", note);
       await note("Reviewing the finished video");
-      const { findings, score } = await review(output({ ...job, file: made.file }), planBody(plan), sourcesOf(db, job.projectId), plan.ai);
-      done = { ...made, info: { ...made.info, findings, score } };
+      const file = output({ ...job, file: made.file }), media = db.editMedia.filter(m => m.projectId === job.projectId);
+      const { findings, score } = await review(file, planBody(plan), sourcesOf(db, job.projectId), plan.ai, media, mediaPath);
+      // Pictures to look over are a convenience; the video does not depend on them.
+      const sheets = job.kind === "preview" ? await contactSheets(file, planBody(plan), n => sheetFile(job, n)).catch(e => { console.error("contact sheet failed", String(e?.message).split("\n")[0]); return undefined; }) : undefined;
+      done = { ...made, info: { ...made.info, findings, score, ...(sheets ? { sheets } : {}) } };
     }
     if (aiChoice() === "ollama" && job.kind === "compose") await unloadOllama();
     await note("Done");

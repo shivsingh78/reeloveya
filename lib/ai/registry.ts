@@ -33,7 +33,7 @@ export function priceOf(model: string): [number, number] {
   return p;
 }
 
-const EDITING = new Set<Task>(["editplan", "storyboard", "agent"]);
+const EDITING = new Set<Task>(["editplan", "storyboard", "agent", "look"]);
 export const isEditing = (task: Task) => EDITING.has(task);
 /** Why the chosen model may not help with this video; empty when it may. Money and the person's words each need their own
  *  yes: one for paid help with editing at all, and one for this project and this company. */
@@ -61,7 +61,7 @@ export function engine(id: AiId, task: Task, strong = false, c: Config = config(
     loopbackUrl(c.ollama.baseUrl);
     // Edit planning is followed by a render, so the model is released at once. A storyboard is several calls in a row.
     const edit = task === "editplan";
-    return { id, paid: false, models: [c.ollama.model], maxOutput: edit ? 600 : task === "storyboard" ? 1200 : task === "agent" ? 700 : task === "ping" ? 50 : 1500, provider: async () => ollamaProvider(edit ? { ...c.ollama, keepAlive: 0 } : c.ollama) };
+    return { id, paid: false, models: [c.ollama.model], maxOutput: edit ? 600 : task === "storyboard" ? 1200 : task === "agent" || task === "look" ? 700 : task === "ping" ? 50 : 1500, provider: async () => ollamaProvider(edit ? { ...c.ollama, keepAlive: 0 } : c.ollama) };
   }
   // A model a person chose is the only one used: no other, dearer one steps in when it fails.
   const chosen = c.aiModels[id], o = c.openai;

@@ -6,7 +6,7 @@ import { AppError, newId, now, repo } from "../store.ts";
 import { loopbackUrl } from "./ollama.ts";
 import type { AiId } from "./prefs.ts";
 import { PROMPTS, type Task } from "./prompts.ts";
-import { LlmError, type LlmProvider } from "./provider.ts";
+import { LlmError, type LlmProvider, type Picture } from "./provider.ts";
 import { editingProblem, engine, isEditing, paid, priceOf } from "./registry.ts";
 export { priceOf } from "./registry.ts";
 
@@ -23,7 +23,7 @@ export function assertAi(): AiId {
 
 /** Budget, call, validate, record. There is no fallback from one provider to another. */
 export async function runTask<T extends Task>(
-  task: T, user: string, options: { strong?: boolean; provider?: LlmProvider; check?: (value: any) => string; /** whose words are sent, for editing */ project?: { id?: string; cloud?: { provider: string } }; signal?: AbortSignal; use?: AiId } = {},
+  task: T, user: string, options: { strong?: boolean; provider?: LlmProvider; check?: (value: any) => string; /** whose words are sent, for editing */ project?: { id?: string; cloud?: { provider: string } }; signal?: AbortSignal; use?: AiId; images?: Picture[] } = {},
 ): Promise<{ value: z.infer<(typeof PROMPTS)[T]["schema"]>; model: string; promptVersion: string; source: AiId; ms: number; usd: number }> {
   const id = options.use ?? assertAi(), ai = engine(id, task, options.strong);
   // Asked here too, right before anything is sent, so that no caller can forget it.
@@ -40,7 +40,7 @@ export async function runTask<T extends Task>(
     const [inPrice, outPrice] = ai.paid ? priceOf(model) : [0, 0];
     const cost = (i: number, o: number) => (i * inPrice + o * outPrice) / 1e6;
     // Upper bound: at most one token per character of input.
-    const worst = cost(prompt.system.length + user.length + 2000, ai.maxOutput);
+    const worst = cost(prompt.system.length + user.length + 2000 + 6000 * (options.images?.length ?? 0), ai.maxOutput);
     let feedback = "", kind = "";
     for (let attempt = 0; attempt < 2; attempt++) {
       const job = ai.paid ? await reserve(id as "openai" | "anthropic", worst) : "";
@@ -48,7 +48,7 @@ export async function runTask<T extends Task>(
       let usage = { inputTokens: 0, outputTokens: 0 }, usd = 0, error = "";
       const began = Date.now();
       try {
-        const result = await provider.complete({ model, system: prompt.system, user: user + feedback, schemaName: task, schema, maxOutputTokens: ai.maxOutput, signal });
+        const result = await provider.complete({ model, system: prompt.system, user: user + feedback, schemaName: task, schema, maxOutputTokens: ai.maxOutput, signal, ...(options.images ? { images: options.images } : {}) });
         usage = result;
         usd = result.inputTokens || result.outputTokens ? cost(result.inputTokens, result.outputTokens) : worst;
         let json: unknown;

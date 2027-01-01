@@ -1,5 +1,7 @@
 /** Vendor boundary: implement this to add another model provider, then list it in registry.ts. */
-export interface LlmRequest { model: string; system: string; user: string; schemaName: string; schema: object; maxOutputTokens: number; signal?: AbortSignal }
+/** data is base64. */
+export interface Picture { mime: "image/jpeg"; data: string }
+export interface LlmRequest { model: string; system: string; user: string; schemaName: string; schema: object; maxOutputTokens: number; signal?: AbortSignal; images?: Picture[] }
 export interface LlmResult { text: string; inputTokens: number; outputTokens: number }
 export interface LlmProvider { name: string; complete(req: LlmRequest): Promise<LlmResult>; /** free of charge; also proves the key */ models?(signal?: AbortSignal): Promise<string[]> }
 

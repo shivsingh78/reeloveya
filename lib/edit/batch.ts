@@ -214,7 +214,7 @@ export async function viewBatch(who: Principal, id: string) {
     // Changed in the editor after the batch was done with it: what was watched is no longer what would be exported.
     const status = !footage ? "uploading" : i.state === "exported" && !exported ? seen ? "review" : "changed" : i.state === "review" && plan?.stage === "edit" && !seen ? "changed" : i.state === "review" && (findings.length || (seen?.info?.score ?? 0) < 80) ? "check" : i.state;
     return { id: i.id, projectId: i.projectId, name: i.name, status, step: i.step, progress: j && busy(j) ? j.progress : undefined, error: i.error, version: head, seconds: Math.round(footage),
-      preview: latest && { job: latest.id, version: latest.planVersion, score: latest.info?.score, seconds: latest.info?.duration, current: latest === seen }, findings: findings.map(f => ({ time: f.time, evidence: f.evidence, severity: f.severity })).slice(0, 8),
+      preview: latest && { job: latest.id, version: latest.planVersion, score: latest.info?.score, seconds: latest.info?.duration, sheets: latest.info?.sheets, current: latest === seen }, findings: findings.map(f => ({ time: f.time, evidence: f.evidence, severity: f.severity })).slice(0, 8),
       repaired: i.repairs > 0, planner: plan?.planner.source, fallback: plan?.planner.source === "fallback" && aiChoice() !== "template", exported: exported?.id, usd: db.editJobs.filter(x => x.projectId === i.projectId).reduce((n, x) => n + (x.estimatedCostUsd ?? 0), 0) };
   });
   const open = items.filter(i => i.status === "waiting" || i.status === "working").length;

@@ -98,6 +98,14 @@ try {
   check(Math.abs(p.seeked - p.duration * 0.6) < 0.2 && p.full && p.controls, "preview seeks and goes fullscreen");
   await page.screenshot({ path: `${shots}/editor.png`, fullPage: true });
 
+  await page.getByText("All scenes at a glance").click();
+  const sheet = page.getByAltText(/^Stills of scenes 1/);
+  check(await until(() => sheet.evaluate(i => i.complete && i.naturalWidth > 200)), "every scene is shown at a glance");
+  await btn("Ask an AI to look").click();
+  check(await until(() => page.getByText("Nothing is sent out. It needs a model that can see pictures", { exact: false }).isVisible()) && !mock.requests.some(r => r.messages?.[1].images), "what would be looked at, and where, is said first");
+  await btn("Look").click();
+  check(await until(() => page.getByText("The caption touches the chin.", { exact: false }).isVisible()) && mock.requests.at(-1).messages[1].images.length === 1, "the model's opinion is shown");
+
   const feedback = page.getByLabel("Feedback on this version");
   const versionReady = async n => until(async () => (await flow()).status === "awaiting_approval" && (await detail()).plans[0].version === n && (await detail()).jobs.some(j => j.kind === "preview" && j.planVersion === n && j.status === "completed"), 240);
   await feedback.fill("make captions bigger and warmer");

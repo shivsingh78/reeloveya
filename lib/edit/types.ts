@@ -171,7 +171,7 @@ export type EditJobKind = "analyze" | "plan" | "preview" | "revise" | "compose" 
 export interface EditJob {
   id: string; projectId: string; kind: EditJobKind; status: "queued" | "running" | "completed" | "failed" | "cancelled";
   createdAt: string; finishedAt?: string; attempts: number; progress: string; error?: string;
-  planVersion?: number; file?: string; info?: { width: number; height: number; duration: number; sizeBytes: number; hasAudio: boolean; loudness?: number; warnings?: string[]; reusedClips?: number; findings?: Finding[]; score?: number };
+  planVersion?: number; file?: string; info?: { width: number; height: number; duration: number; sizeBytes: number; hasAudio: boolean; loudness?: number; warnings?: string[]; reusedClips?: number; sheets?: { scenes: number[] }[]; look?: { at: string; by: string; provider: string; model: string; usd: number; stills: number; notes: { scene: number; text: string }[] }; findings?: Finding[]; score?: number };
   key?: string; feedback?: string; baseVersion?: number; ms?: number; estimatedCostUsd?: number;
   timeline?: boolean; // after analysing, lay out a first timeline by rules when there is none
   worker?: string; beatAt?: string; // which running copy of the app has it, and when that last said so

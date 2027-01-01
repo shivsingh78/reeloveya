@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, api, Badge, Label, Loading, Title } from "@/components/ui";
 import { useLive } from "@/components/live";
 import { Editor } from "@/components/editor/editor";
+import { SceneSheet } from "@/components/editor/scenes-sheet";
 import { ClientMemory } from "@/components/editor/client-memory";
 import { place } from "@/lib/edit/timeline";
 import type { EditJob, EditMedia, EditPlan, EditProject, EditReference, MediaAnalysis, PlanSummary } from "@/lib/edit/types";
@@ -251,6 +252,7 @@ export default function Workspace() {
                 );
               })}
             </div>
+            {preview?.info?.sheets && <SceneSheet key={preview.id} url={base} job={preview.id} sheets={preview.info.sheets} look={preview.info.look} onLook={reload} />}
             {preview?.info?.score !== undefined && (
               <details className="rounded-lg border border-line p-3 text-sm" open={findings.some(f => f.severity !== "minor")}>
                 <summary className="cursor-pointer font-medium">Automatic review: {findings.length ? `${findings.length} thing${findings.length > 1 ? "s" : ""} to check` : "nothing found"} <span className="font-normal text-mute">(score {preview.info.score} of 100)</span></summary>
@@ -260,7 +262,7 @@ export default function Workspace() {
                   </li>)}
                 </ul>
                 {findings.some(f => f.op) && <button className="btn mt-2" disabled={!canChange} onClick={() => change("apply suggested fixes")}>Apply the suggested fixes</button>}
-                <p className="mt-2 text-xs text-mute">These are measurements and rules. Nothing here judges taste, caption spelling or whether a graphic fits the meaning.</p>
+                <p className="mt-2 text-xs text-mute">These are measurements and rules. They compare the sound with your recording and look at every frame for gaps, but do not judge taste, caption spelling, or whether a graphic fits the meaning.</p>
               </details>
             )}
           </section>

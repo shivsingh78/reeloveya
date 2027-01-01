@@ -57,6 +57,8 @@ try {
   check(await sees("2 of 2 finished."), "progress counts them");
   const plays = await card("talk").locator("video").evaluate(async v => { v.muted = true; await v.play(); await new Promise(r => setTimeout(r, 1200)); return v.currentTime > 0.1 && v.videoHeight === 960; });
   check(plays, "the preview plays in the gallery");
+  await card("talk").getByText("All scenes at a glance").click();
+  check(await until(() => card("talk").getByAltText(/^Stills/).evaluate(i => i.complete && i.naturalWidth > 200), 10), "its scenes are shown at a glance");
   let v = await view();
   check(v.items.every(i => !i.exported) && await btn(/^Approve and export/).isDisabled(), "nothing is exported or approved by itself");
   await page.screenshot({ path: `${shots}/batch-gallery.png`, fullPage: true });
@@ -75,7 +77,7 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "nothing runs off a phone screen");
   const b = await enter("b@test.local");
-  check((await b.request.get(`${base}/api/edit/batches/${id}`)).status() === 404 && (await b.request.get(base + href)).status() === 404, "another person sees neither the batch nor its videos");
+  check((await b.request.get(`${base}/api/edit/batches/${id}`)).status() === 404 && (await b.request.get(base + href)).status() === 404 && (await b.request.get(base + href.replace(/file.*/, "sheet"))).status() === 404, "another person sees neither the batch nor its videos");
   check(!errors.length, "no errors in the page", errors.join("; "));
 } catch (e) { failures++; console.error(e); } finally {
   await browser?.close();

@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { SceneSheet } from "@/components/editor/scenes-sheet";
 import { Alert, api, Empty, Label, Loading, Title } from "@/components/ui";
 import type { viewBatch } from "@/lib/edit/batch";
 
@@ -27,6 +28,7 @@ function Card({ item: i, act, busy, picked, pick }: { item: Item; act: (body: ob
       {i.error && <p className="break-words text-xs text-rose-300">{i.error}</p>}
       {i.status === "changed" && <p className="text-xs text-amber-300">There is a newer version than the preview you see. Render it, then approve.</p>}
       {i.preview?.current && <p className="text-xs text-mute">{i.preview.seconds?.toFixed(1)} s, automatic check {i.preview.score} of 100{i.repaired ? ", repaired once" : ""}{i.fallback ? ". A model failed, so rules planned it" : ""}{i.usd ? `. AI cost $${i.usd.toFixed(3)}` : ""}</p>}
+      {i.preview?.sheets && <SceneSheet url={`/api/edit/projects/${i.projectId}`} job={i.preview.job} sheets={i.preview.sheets} />}
       {i.findings.length > 0 && <details open={i.status === "check"}><summary className="cursor-pointer text-xs">{i.findings.length} {i.findings.length === 1 ? "thing" : "things"} to check</summary><ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs text-amber-300">{i.findings.map((f, n) => <li key={n} className="break-words">{f.time.toFixed(1)} s: {f.evidence}</li>)}</ul></details>}
       {ready && <label className="flex items-center gap-2"><input type="checkbox" checked={picked} onChange={e => pick(e.target.checked)} />I have watched it, approve</label>}
       {i.exported && <a className="btn btn-primary" href={`${file(i.exported)}?download=1`}>Download HD video</a>}

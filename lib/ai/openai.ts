@@ -20,7 +20,7 @@ export function openaiProvider(key: string, timeoutSec = 60, fetcher: typeof fet
       try {
         res = await fetcher(`${API}/responses`, { method: "POST", signal: limit(req.signal, timeoutSec), headers, redirect: "error", body: JSON.stringify({
           model: req.model, max_output_tokens: req.maxOutputTokens, store: false,
-          input: [{ role: "system", content: req.system }, { role: "user", content: req.user }],
+          input: [{ role: "system", content: req.system }, { role: "user", content: req.images ? [...req.images.map(p => ({ type: "input_image", image_url: `data:${p.mime};base64,${p.data}`, detail: "high" })), { type: "input_text", text: req.user }] : req.user }],
           text: { format: { type: "json_schema", name: req.schemaName, schema: req.schema, strict: true } },
         }) });
       } catch (e) {

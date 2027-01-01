@@ -32,7 +32,7 @@ export function anthropicProvider(key: string, timeoutSec = 120, fetcher?: typeo
     complete: req => retrying(async () => {
       try {
         const r = await client().messages.create({
-          model: req.model, max_tokens: req.maxOutputTokens, system: req.system, messages: [{ role: "user", content: req.user }],
+          model: req.model, max_tokens: req.maxOutputTokens, system: req.system, messages: [{ role: "user", content: req.images ? [...req.images.map(p => ({ type: "image" as const, source: { type: "base64" as const, media_type: p.mime, data: p.data } })), { type: "text" as const, text: req.user }] : req.user }],
           output_config: { ...(/^claude-(opus|sonnet|haiku|fable)-5/.test(req.model) ? { effort: "medium" as const } : {}), format: jsonSchemaOutputFormat(req.schema as any) },
         }, { signal: req.signal });
         if (r.stop_reason === "refusal") throw new LlmError("The model declined this request", true, false, "refused");

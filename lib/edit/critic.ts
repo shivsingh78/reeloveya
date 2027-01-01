@@ -5,13 +5,14 @@ import { ffmpegPath, ffprobePath, run } from "../render/probe.ts";
 import { applyOps, lockedLayer, type Op } from "./revise.ts";
 import { captionPlace, PANEL } from "./compose.ts";
 import { planDuration } from "./timeline.ts";
+import { inspectOutput } from "./quality.ts";
 import type { Source } from "./select.ts";
-import type { AiReport, Finding as Stored, PlanBody } from "./types.ts";
+import type { AiReport, EditMedia, Finding as Stored, PlanBody } from "./types.ts";
 
 export type Finding = Stored & { op?: Op };
 export const WEIGHT = { blocking: 10, major: 4, minor: 1 } as const;
 export const score = (findings: Finding[]) => Math.max(0, 100 - findings.reduce((n, f) => n + WEIGHT[f.severity], 0));
-export const NOT_CHECKED = ["Whether graphics look right or fit the meaning (no vision model)", "Caption spelling (no reference text)", "Audio by ear"];
+export const NOT_CHECKED = ["Whether graphics look right or fit the meaning (no vision model)", "Caption spelling (no reference text)", "Audio by ear", "Whether lips match the words (only that the voice is where the recording has it)"];
 
 export interface Measured { duration: number; video: number; audio: number; loudness?: number; peak?: number; black: [number, number][]; frozen: [number, number][]; panels?: Panel[] }
 /** How much picture detail a graphic panel holds shortly after it appears: the spread of its brightness, 0 to 255. */
@@ -132,9 +133,16 @@ export function fixes(plan: PlanBody, findings: Finding[], sources: Source[]): {
 }
 
 /** Checks a finished render against its plan. A check that cannot run says so; it never spoils the render. */
-export async function review(file: string, plan: PlanBody, sources: Source[], ai?: AiReport): Promise<{ findings: Finding[]; score: number }> {
+export async function review(file: string, plan: PlanBody, sources: Source[], ai?: AiReport, media?: EditMedia[], pathOf?: (m: EditMedia) => string): Promise<{ findings: Finding[]; score: number }> {
   try {
     const findings = critique(plan, { ...await measure(file), panels: plan.stage === "rough" ? [] : await measurePanels(file, plan) }, sources, undefined, ai);
+    if (media && pathOf) for (const { clip, ...f } of await inspectOutput(file, plan, sources, media, pathOf)) {
+      // What both ways of looking found is told once.
+      if (f.code === "blank-frame" && findings.some(x => x.code === "black" && Math.abs(x.time - f.time) < 0.5)) continue;
+      findings.push({ scene: Number(clip.slice(1)), ...f, time: Math.round(f.time * 10) / 10 });
+    }
+    const worst = Object.keys(WEIGHT);
+    findings.sort((a, b) => worst.indexOf(a.severity) - worst.indexOf(b.severity) || a.time - b.time);
     return { findings: findings.slice(0, 60), score: score(findings) };
   } catch (e: any) {
     return { findings: [{ scene: 1, time: 0, code: "not-checked", severity: "major", evidence: `The automatic check could not run: ${String(e?.message).split("\n")[0].slice(0, 120)}`, confidence: 1 }], score: 0 };

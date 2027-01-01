@@ -9,7 +9,7 @@ Roadmap to an installable Windows video editor. Branch `feat/hybrid-manual-edito
 | 3 | Editing memory, versioned style profiles | Done | `ef3e4ce` |
 | 4 | SQLite store, persistent jobs | Done; **the real data has not been moved** (needs the owner's yes) | `258bb24` |
 | 5 | Bulk editing, review gallery | Done, with generated footage only | `db7d503` |
-| 6 | Visual and audio quality checks | Not started (a first review after each preview exists) | |
+| 6 | Visual and audio quality checks | Done; the AI look has met stand-in services only | HASH6 |
 | 7 | Electron app | Not started | |
 | 8 | Windows installer | Not started. Nothing has run natively on Windows | |
 | 9 | Clean-machine and acceptance tests | Not started | |
@@ -77,14 +77,33 @@ Measured with 100 made-up videos (18 MB): reading 271 ms with `db.json`, 0.1 ms 
 - PostgreSQL needs `npm run db:migrate` (`0003_batches.sql`, adds one table). Run only on a throwaway database.
 - Left out: the cheaper delayed requests that OpenAI and Anthropic offer. They can take up to a day, and no paid request is approved.
 
+## Phase 6: checking the finished video
+Every preview and export is checked by measurement (`lib/edit/critic.ts`, `lib/edit/quality.ts`). New in this phase:
+- **Sound against the recording:** holes of a tenth of a second or more where the recording has speech, a voice more than 60 ms
+  beside its picture, speech that got lost, and recordings that were made too loud.
+- **Picture:** every frame is looked at for empty frames and single frames that flash.
+- **Cuts** that go through a word, with a correction that moves the cut to the edge of the word.
+- **Captions** that reach under the app's own buttons, cross a graphic or a title, or show for less than a quarter second.
+- **Missing** pictures or sounds, and titles of which no word is said nearby (pointed out only; they may be right).
+- **Contact sheets:** a still of every scene, in the editor and in the gallery.
+- **An AI's opinion, only when asked.** The page first says how many stills would go to which company and the most it can cost, and
+  asks each time. It is shown apart, does not count in the score and changes nothing. A local model that cannot see pictures is refused.
+- Repairs stay bounded: one automatic round in a batch, none in the editor unless the person presses the button.
+- **The score does not approve anything.** A person still approves each version.
+
+On seven previews made earlier from the owner's real recording: no false alarm about sound or picture, about a second each. It
+found captions of 0.08 to 0.24 s in two older versions and one cut it places inside a word.
+
+Not checked: lips against words, spelling, taste, and sound by ear.
+
 ## Test results
 2027-01-01, WSL laptop. Models, services and the transcriber were stand-ins; rendering and Windows encryption were real.
 
 | Check | Result |
 |---|---|
-| Unit tests | 173 of 173, on the SQLite store |
-| `test:e2e` / `test:editor` / `test:editor:live` / `test:editor:manual` | 48 / 40 / 39 / 42 checks, all pass |
-| `test:batch` / `test:memory` / `test:ai` / `test:providers` / `test:ollama:mock` | 18 / 18 / 28 / 16 / 14 checks, all pass |
+| Unit tests | 181 of 181, on the SQLite store |
+| `test:e2e` / `test:editor` / `test:editor:live` / `test:editor:manual` | 48 / 43 / 39 / 42 checks, all pass |
+| `test:batch` / `test:memory` / `test:ai` / `test:providers` / `test:ollama:mock` | 19 / 18 / 28 / 16 / 14 checks, all pass |
 | `test:db`, PostgreSQL 17 in a throwaway container | 7 of 7, including recovery after a killed process |
 | Trial move of the real `db.json`, on a copy | Read back the same; the original was not touched |
 | Least free memory during the full run, two suites at a time | 2.2 GB |

@@ -56,6 +56,11 @@ export function ollamaProvider(o: OllamaOptions, fetcher: typeof fetch = post): 
       if (req.signal?.aborted) throw cancelled(false); // while it waited for its turn
       const url = new URL("/api/chat", loopbackUrl(o.baseUrl));
       let res: Response, data: any;
+      if (req.images) {
+        // A model that cannot see answers all the same, and makes something up.
+        const about: any = await fetcher(new URL("/api/show", url).href, { method: "POST", redirect: "error", signal: AbortSignal.timeout(15_000), headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: req.model }) }).then(r => r.ok ? r.json() : null).catch(() => null);
+        if (about && !about.capabilities?.includes("vision")) throw new LlmError(`The model ${req.model} cannot look at pictures. Choose one that can under AI Integrations`);
+      }
       const began = Date.now();
       try {
         res = await fetcher(url.href, {
@@ -67,7 +72,7 @@ export function ollamaProvider(o: OllamaOptions, fetcher: typeof fetch = post): 
             options: { num_ctx: o.numCtx, num_predict: req.maxOutputTokens, temperature: 0.5, ...(o.numThread ? { num_thread: o.numThread } : {}) },
             messages: [
               { role: "system", content: `${req.system}\nReply only with JSON that matches this schema: ${JSON.stringify(req.schema)}` },
-              { role: "user", content: req.user },
+              { role: "user", content: req.user, ...(req.images ? { images: req.images.map(p => p.data) } : {}) },
             ],
           }),
         });
