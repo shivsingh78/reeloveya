@@ -42,7 +42,8 @@ export function config(env: Env = process.env) {
       cacheHours: num(env.APIFY_CACHE_HOURS, mode === "live" ? 6 : 0, 168),
       allowed: s("APIFY_ALLOWED_HANDLES").toLowerCase().split(",").map(x => x.trim()).filter(Boolean),
     },
-    aiProvider: prefs.provider ?? s("AI_PROVIDER").toLowerCase(),
+    // A desktop app in which nobody has chosen anything asks nobody.
+    aiProvider: prefs.provider ?? s("AI_PROVIDER", env.REELOVEYA_DESKTOP === "1" ? "template" : "").toLowerCase(),
     ollama: {
       baseUrl: s("OLLAMA_BASE_URL", "http://127.0.0.1:11434"), model: prefs.models.ollama ?? s("OLLAMA_MODEL", "qwen3:4b-instruct"),
       timeoutSec: num(env.OLLAMA_TIMEOUT_SEC, 600, 1800) || 600, numCtx: Math.max(2048, Math.floor(num(env.OLLAMA_NUM_CTX, 4096, 8192))),

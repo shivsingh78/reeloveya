@@ -72,6 +72,7 @@ try {
   check(rows.length === 7 && rows.every(([, s]) => s === "ok"), "setup looks at this computer", JSON.stringify(rows));
   check(await page.locator("[data-model]").count() === 3 && await page.getByText(/Download 1\.6 GB/).isVisible(), "speech models are offered with their size, none is fetched by itself");
   check(!existsSync(path.join(home, "models", "small")), "nothing was downloaded");
+  check(await page.getByText("No AI is chosen, so rules plan the scenes.").isVisible(), "no AI is chosen until a person chooses one");
   await page.screenshot({ path: path.join(shots, "setup.png"), fullPage: true });
   await btn("Start editing").click(); await page.waitForURL(/\/editor$/);
 

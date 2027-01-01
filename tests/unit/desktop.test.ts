@@ -7,12 +7,12 @@ import path from "node:path";
 import { after, beforeEach, test } from "node:test";
 
 const dir = mkdtempSync(path.join(tmpdir(), "rv-desktop-"));
-Object.assign(process.env, { REELOVEYA_DATA_DIR: dir, DATABASE_URL: "", REELOVEYA_DESKTOP: "1", REELOVEYA_MODELS_DIR: path.join(dir, "models"), TRANSCRIBE_MODEL: "", TRANSCRIBE_PYTHON: process.execPath, REELOVEYA_START_SECRET: "s".repeat(64), APP_MODE: "live", AUTH_SECRET: "a".repeat(64) });
+Object.assign(process.env, { REELOVEYA_DATA_DIR: dir, DATABASE_URL: "", AI_PROVIDER: "", REELOVEYA_DESKTOP: "1", REELOVEYA_MODELS_DIR: path.join(dir, "models"), TRANSCRIBE_MODEL: "", TRANSCRIBE_PYTHON: process.execPath, REELOVEYA_START_SECRET: "s".repeat(64), APP_MODE: "live", AUTH_SECRET: "a".repeat(64) });
 const { fetchModel, fetching, removeModel, stopFetching, useModel: choose } = await import("../../lib/desktop/models.ts");
 const { ownerSession } = await import("../../lib/desktop/setup.ts");
 const { readSession, addUser } = await import("../../lib/auth.ts");
 const { transcriptionProblem } = await import("../../lib/edit/transcribe.ts");
-const { config } = await import("../../lib/env.ts");
+const { aiChoice, config } = await import("../../lib/env.ts");
 const { repo } = await import("../../lib/store.ts");
 
 // A made-up model of a few hundred kilobytes, served from this computer.
@@ -33,6 +33,8 @@ await new Promise<void>(r => server.listen(0, "127.0.0.1", r));
 const from = `http://127.0.0.1:${(server.address() as any).port}`, folder = path.join(dir, "models", "small");
 beforeEach(() => { asked = []; serve = "all"; });
 after(async () => { server.closeAllConnections(); server.close(); await repo.close(); rmSync(dir, { recursive: true, force: true }); });
+
+test("no AI is chosen until a person chooses one", () => assert.equal(aiChoice(), "template"));
 
 test("without a speech model the reason is given", () => assert.match(transcriptionProblem(), /No speech model has been chosen/));
 
