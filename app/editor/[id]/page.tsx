@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, api, Badge, Label, Loading, Title } from "@/components/ui";
 import { useLive } from "@/components/live";
 import { Editor } from "@/components/editor/editor";
+import { ClientMemory } from "@/components/editor/client-memory";
 import { place } from "@/lib/edit/timeline";
 import type { EditJob, EditMedia, EditPlan, EditProject, EditReference, MediaAnalysis, PlanSummary } from "@/lib/edit/types";
 
@@ -19,7 +20,7 @@ interface Detail {
 interface Flow { status: "idle" | "working" | "awaiting_approval" | "paused" | "cancelled" | "exported"; step?: string; version?: number; error?: string; progress?: string; stage?: "rough" | "edit" }
 const secs = (n: number) => `${n.toFixed(1)} s`;
 const STEPS: Record<string, string> = { analyze: "Analysing the footage", plan: "Planning the rough cut", compose: "Composing scenes from the approved rough cut", render: "Rendering the preview", revise: "Applying your changes", exportHD: "Rendering the final video", preview: "Rendering the preview", export: "Rendering the final video" };
-const maker = (p: PlanSummary) => p.planner.source === "agent" ? p.planner.model ?? "AI app" : p.planner.source === "history" ? "undo or redo" : p.planner.source === "feedback" ? "you" : p.planner.source === "ollama" ? "local model" : "rules";
+const maker = (p: PlanSummary) => p.planner.source === "agent" ? p.planner.model ?? "AI app" : p.planner.source === "history" ? "undo or redo" : p.planner.source === "feedback" ? "you" : p.planner.source === "ollama" ? "local model" : p.planner.source === "openai" ? "OpenAI" : p.planner.source === "anthropic" ? "Anthropic" : "rules";
 const shape = (p?: EditPlan) => new Map(p?.clips.map(c => [c.id, JSON.stringify(c)]));
 
 export default function Workspace() {
@@ -30,7 +31,7 @@ export default function Workspace() {
   const [msg, setMsg] = useState("");
   const [upload, setUpload] = useState<{ name: string; percent: number }>();
   const [rights, setRights] = useState(false);
-  const [feedback, setFeedback] = useState("");
+  const [feedback, setFeedback] = useState(""), [keep, setKeep] = useState("video");
   const [version, setVersion] = useState<number>();
   const [compare, setCompare] = useState<number>();
   const [selected, setSelected] = useState("");
@@ -119,7 +120,7 @@ export default function Workspace() {
     finally { await reload(); setPending(false); }
   }
   const workflow = (body: object) => act(async () => setFlow(await api<Flow>(`${base}/workflow`, { method: "POST", body })));
-  const change = (text: string) => workflow({ action: "changes", feedback: text, version: newest });
+  const change = (text: string, scope = "video") => workflow({ action: "changes", feedback: text, keep: scope, version: newest });
   const operate = (op: object) => act(() => api(`${base}/timeline`, { method: "POST", body: { base_version: newest, operations: [op] } }));
   const rendering = data.jobs.find(j => j.kind === "preview" && j.planVersion === newest && (j.status === "queued" || j.status === "running"));
   const addRef = (body: object) => act(() => api(`${base}/references`, { method: "POST", body }));
@@ -267,8 +268,11 @@ export default function Workspace() {
           <div className="min-w-0 space-y-4">
             <section className="card space-y-3">
               <h2 className="font-medium">What should change?</h2>
-              <form onSubmit={submit(() => { change(feedback).then(ok => ok && setFeedback("")); })} className="space-y-2">
+              <form onSubmit={submit(() => { change(feedback, keep).then(ok => { if (ok) { setFeedback(""); setKeep("video"); } }); })} className="space-y-2">
                 <textarea className="field" rows={3} maxLength={600} aria-label="Feedback on this version" value={feedback} onChange={e => setFeedback(e.target.value)} placeholder={rough ? "Cut the first 4 seconds, remove clip 2, make it 30 seconds" : "Captions bigger, keep speaker full screen in scene 5, hook \"…\""} />
+                <Label text="Remember this for"><select aria-label="Remember this for" className="field" value={keep} onChange={e => setKeep(e.target.value)}>
+                  <option value="video">This version only</option><option value="project">This project, also when it is planned again</option>{data.project.clientId && <option value="style">All future videos of this client</option>}
+                </select></Label>
                 <button className="btn btn-primary w-full" disabled={!canChange || feedback.trim().length < 3}>Apply changes</button>
               </form>
               {!latest && <p className="text-xs text-amber-300">You are viewing an older version. Changes apply to the latest one. <button className="underline" disabled={!ready || pending} onClick={() => change(`go back to version ${version}`)}>Restore this version</button></p>}
@@ -360,14 +364,16 @@ export default function Workspace() {
 
       {plan && <div className="mt-4">{footage}</div>}
 
+      <ClientMemory url={`${base}/memory`} mark={`${data.project.updatedAt}|${newest}`} version={newest ?? 0} canSave={!!plan && !rough} />
+
       <section className="card mt-4 space-y-3 text-sm">
         <h2 className="font-medium">AI access</h2>
         {cloud && <label className="flex items-start gap-2"><input type="checkbox" className="mt-1" disabled={pending} checked={data.project.cloud?.provider === cloud} onChange={e => act(() => api(`${base}/sharing`, { method: "POST", body: { cloud: e.target.checked ? cloud : "" } }))} />
-          <span>Let Reeloveya ask {cloud === "openai" ? "OpenAI" : "Anthropic"} about this project<span className="block text-xs text-mute">Sent when you ask for a plan, scenes or a change in words: the transcript, the brief and the names of pictures. Never video, sound or stills. Each request is paid from the budget.{data.capabilities.cloud.problem && ` Not ready: ${data.capabilities.cloud.problem}.`}</span></span></label>}
+          <span>Let Reeloveya ask {cloud === "openai" ? "OpenAI" : "Anthropic"} about this project<span className="block text-xs text-mute">Sent when you ask for a plan, scenes or a change in words: the transcript, the brief, the names of pictures and the client&apos;s style. Titles and opening words of this video may also guide later videos of the same client. Never video, sound or stills. Each request is paid from the budget.{data.capabilities.cloud.problem && ` Not ready: ${data.capabilities.cloud.problem}.`}</span></span></label>}
         <h3 className="font-medium">Your own AI app</h3>
         <p className="text-mute">Your own AI app, such as Claude, can edit this timeline through the Reeloveya MCP connection. Video and sound never leave this computer. What you allow here is sent to that app and to the company that runs it.</p>
         <form key={JSON.stringify(data.project.sharing ?? "")} className="space-y-2" onSubmit={submit(v => act(() => api(`${base}/sharing`, { method: "POST", body: { text: v.text === "on", frames: v.frames === "on" } })))}>
-          <label className="flex items-start gap-2"><input type="checkbox" name="text" className="mt-1" defaultChecked={!!data.project.sharing?.text} />Share the transcript, the brief and file names. Without this an AI app cannot edit.</label>
+          <label className="flex items-start gap-2"><input type="checkbox" name="text" className="mt-1" defaultChecked={!!data.project.sharing?.text} />Share the transcript, the brief, file names and the client&apos;s style. Without this an AI app cannot edit.</label>
           <label className="flex items-start gap-2"><input type="checkbox" name="frames" className="mt-1" defaultChecked={!!data.project.sharing?.frames} />Also share up to 6 small still pictures from the video.</label>
           <button className="btn" disabled={pending}>Save access</button>
         </form>

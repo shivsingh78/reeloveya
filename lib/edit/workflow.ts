@@ -4,7 +4,8 @@ import { Annotation, Command, END, interrupt, START, StateGraph } from "@langcha
 import type { Principal } from "../auth.ts";
 import { AppError, repo } from "../store.ts";
 import { checkpointer } from "./checkpoints.ts";
-import { cancelJobs, MOVED, onJobEnd, reconcileEdits, startJob, type JobInput } from "./jobs.ts";
+import { cancelJobs, MOVED, onJobEnd, reconcileEdits, SAFE_FIXES, startJob, type JobInput } from "./jobs.ts";
+import { keep } from "./memory.ts";
 import { planBody, validatePlan } from "./plan.ts";
 import { owned } from "./service.ts";
 import { approve, latestVersion, planAt, requireApproval, planHash } from "./versions.ts";
@@ -156,7 +157,7 @@ export async function view(who: Principal, projectId: string) {
   };
 }
 
-export type Action = { action?: unknown; feedback?: unknown; version?: unknown; lines?: unknown };
+export type Action = { action?: unknown; feedback?: unknown; keep?: unknown; version?: unknown; lines?: unknown };
 function correctedLines(input: unknown) {
   const lines = Array.isArray(input) ? input.slice(0, 200).map((l: any) => ({ mediaId: String(l?.mediaId ?? ""), start: Number(l?.start), end: Number(l?.end), text: String(l?.text ?? "").replace(/\s+/g, " ").trim().slice(0, 300) })) : [];
   if (!lines.length || lines.some(l => !(l.end > l.start && l.start >= 0 && l.end < 86_400))) throw new AppError("Send the transcript lines with their times");
@@ -201,6 +202,8 @@ export async function act(who: Principal, projectId: string, input: Action) {
       if (action === "changes" && feedback.length < 3) throw new AppError("Say what should change");
       const stage = planAt(await repo.read(), projectId, version).stage;
       if (action === "approve") await approve(who, projectId, version);
+      if (action === "changes" && feedback !== SAFE_FIXES && !/^(go back|restore|revert)\b/i.test(feedback))
+        await repo.update(d => keep(d, who, owned(d, who, projectId), { text: feedback, scope: input.keep, version, key: `said:${projectId}:${version}:${feedback}` }));
       // After an export, or a plan made outside the workflow, a new run starts at the approval step.
       if (waiting?.approval !== version) await begin(projectId, who.id, "approval", version);
       const run = (await repo.read()).editProjects.find(p => p.id === projectId)!.run!;

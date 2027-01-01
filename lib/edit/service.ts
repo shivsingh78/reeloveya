@@ -8,6 +8,7 @@ import { aiChoice, config } from "../env.ts";
 import { editingProblem } from "../ai/registry.ts";
 import { AppError, log, newId, now, repo } from "../store.ts";
 import type { Database } from "../types.ts";
+import { setClient } from "./memory.ts";
 import { probeImage, probeMedia, probeSound, sha256 } from "./media.ts";
 import { mediaPath, projectDir } from "./render.ts";
 import { fromDescription, fromObservation, normalizeUrl } from "./references.ts";
@@ -53,7 +54,8 @@ export async function createProject(who: Principal, input: { name?: unknown; asp
     if (db.editProjects.filter(p => p.ownerId === who.id).length >= 100) throw new AppError("Project limit reached", 429);
     const p: EditProject = { id: newId(), ownerId: who.id, name, aspect, createdAt: now(), updatedAt: now(), ...brief(input) };
     db.editProjects.unshift(p);
-    log(db, `Editing project created: ${name}`);
+    if (input.clientId) setClient(db, who, p, input.clientId);
+    log(db, `Editing project created: ${name}`, who.id);
     return p;
   });
 }

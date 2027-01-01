@@ -103,3 +103,27 @@ test("a database without the video editor tables still serves everything else", 
     await assert.rejects(r.update(d => { d.editProjects.push({ id: "p", ownerId: "o", name: "n", aspect: "9:16", createdAt: "", updatedAt: "" }); }), /db:migrate/);
   } finally { await r.close(); await sql(`DROP DATABASE ${other} WITH (FORCE)`); }
 });
+
+test("clients, styles and the notebook persist; a database without their tables still serves the rest and says what to run", async () => {
+  const { changeClient, clientDetail, createClient } = await import("../lib/edit/memory");
+  const who = { id: "owner", email: "o@test", role: "approver" as const };
+  const c = await createClient(who, { name: "Stored" });
+  await changeClient(who, c.id, { action: "save", base: 0, rules: { color: "warm", rules: ["calm"] } });
+  const both = await Promise.allSettled(["cool", "punchy"].map(color => changeClient(who, c.id, { action: "save", base: 1, rules: { color } })));
+  assert.deepEqual(both.map(r => r.status).sort(), ["fulfilled", "rejected"]);
+  await repo.close();
+  const d = await clientDetail(who, c.id);
+  assert.deepEqual([d.styles.length, d.styles[1].rules, d.events.length], [2, { color: "warm", rules: ["calm"] }, 2]);
+  const old = new pg.Client(url);
+  await old.connect();
+  for (const t of ["clients", "client_styles", "edit_memory"]) await old.query(`ALTER TABLE ${t} RENAME TO ${t}_away`);
+  await repo.close();
+  const fresh = postgresRepository(url);
+  const db = await fresh.read();
+  assert.ok(db.scripts.length && !db.clients.length);
+  await fresh.update(x => { x.settings.brief = "still works"; });
+  await assert.rejects(fresh.update(x => { x.clients.push({ id: "x", ownerId: "o", name: "x", createdAt: "" }); }), /db:migrate/);
+  await fresh.close();
+  for (const t of ["clients", "client_styles", "edit_memory"]) await old.query(`ALTER TABLE ${t}_away RENAME TO ${t}`);
+  await old.end();
+});

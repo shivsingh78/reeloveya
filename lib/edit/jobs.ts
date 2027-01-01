@@ -1,4 +1,6 @@
 /** Analysis, planning and preview run one at a time through the shared job queue. */
+import { applyStyle, recall } from "./memory.ts";
+import type { Recall } from "./recall.ts";
 import { copyFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import type { Principal } from "../auth.ts";
@@ -235,22 +237,30 @@ async function runPlan(job: EditJob, note: (t: string) => Promise<unknown>) {
   const db = await repo.read();
   const project = db.editProjects.find(p => p.id === job.projectId)!;
   const sources = sourcesOf(db, job.projectId);
-  const asked = editingProblem(project) ? "template" : aiChoice();
+  const asked = editingProblem(project) ? "template" : aiChoice(), known = recall(db, project, readerNow()), assets = db.editMedia.filter(m => m.projectId === job.projectId && m.role === "broll");
   await note(asked === "ollama" ? "Asking the local model for edit choices" : asked === "openai" || asked === "anthropic" ? `Asking ${NAMES[asked]} for edit choices` : "Building a rule-based plan");
-  const { planner, ai, ...body } = await makePlan({ projectId: job.projectId, aspect: project.aspect, sources, refs: db.editReferences.filter(r => r.projectId === job.projectId), brief: project, broll: db.editMedia.filter(m => m.projectId === job.projectId && m.role === "broll") });
+  const { planner, ai, ...body } = await makePlan({ projectId: job.projectId, aspect: project.aspect, sources, refs: db.editReferences.filter(r => r.projectId === job.projectId), brief: { ...project, targetSec: project.targetSec ?? known.rules.targetSec, memory: known }, broll: assets });
   // The rough cut is judged on its cuts and framing alone. Graphics and captions come after it is approved.
   const rough = { ...body, stage: "rough" as const, captions: { ...body.captions, enabled: false }, clips: body.clips.map(c => ({ ...c, zoom: "none" as const, callout: undefined, broll: undefined })) };
-  return repo.update(d => held(d, job) && unmoved(d, job) && addPlan(d, job.projectId, rough, { planner, ai, key: `plan:${job.id}` }).version); // earlier versions are never changed
+  const styled = applyStyle(rough, known.rules, sources, project, assets, "rough");
+  const ready = validatePlan(JSON.parse(JSON.stringify(styled.body)), job.projectId, db.editMedia);
+  return repo.update(d => held(d, job) && unmoved(d, job) && addPlan(d, job.projectId, ready, { planner, ai, memory: remembered(known, styled.changes), key: `plan:${job.id}` }).version); // earlier versions are never changed
 }
 
 async function runCompose(job: EditJob, note: (t: string) => Promise<unknown>) {
   const db = await repo.read();
   const project = db.editProjects.find(p => p.id === job.projectId)!;
-  const assets = db.editMedia.filter(m => m.projectId === job.projectId && m.role === "broll");
-  const made = await storyboard(planBody(planAt(db, job.projectId, job.planVersion!)), sourcesOf(db, job.projectId), { brief: project, assets }, note);
-  const body = validatePlan(made.body, job.projectId, db.editMedia);
-  return repo.update(d => held(d, job) && unmoved(d, job) && addPlan(d, job.projectId, body, { planner: made.planner, ai: made.ai, parentVersion: job.planVersion, changes: [`Composed ${body.clips.length} scenes from the approved rough cut`], key: `compose:${job.id}` }).version);
+  const assets = db.editMedia.filter(m => m.projectId === job.projectId && m.role === "broll"), sources = sourcesOf(db, job.projectId), known = recall(db, project, readerNow());
+  const made = await storyboard(planBody(planAt(db, job.projectId, job.planVersion!)), sources, { brief: { ...project, memory: known }, assets }, note);
+  const styled = applyStyle(made.body, known.rules, sources, project, assets, "edit");
+  const body = validatePlan(JSON.parse(JSON.stringify(styled.body)), job.projectId, db.editMedia);
+  return repo.update(d => held(d, job) && unmoved(d, job) && addPlan(d, job.projectId, body, { planner: made.planner, ai: made.ai, parentVersion: job.planVersion, changes: [`Composed ${body.clips.length} scenes from the approved rough cut`, ...(styled.changes.length ? [`From the client's style: ${styled.changes.join(", ")}`.slice(0, 300)] : [])], memory: remembered(known, styled.changes), key: `compose:${job.id}` }).version);
 }
+
+/** Whose eyes the remembered words are for, so that they go no further than each project allows. */
+const readerNow = () => { const to = aiChoice(); return to === "openai" || to === "anthropic" ? to : "local" as const; };
+const remembered = (m: Recall, applied: string[]): EditPlan["memory"] => m.clientId || applied.length || m.rules.rules?.length
+  ? { ...(m.clientId ? { clientId: m.clientId } : {}), ...(m.style ? { style: m.style } : {}), examples: m.examples.map(e => e.project), applied } : undefined;
 
 /** What an outside AI app starts from: the clean rough cut, open for editing at once. Nothing is added that was not asked for. */
 export function openTimeline(rough: PlanBody, sources: Source[]): PlanBody {
@@ -267,8 +277,9 @@ async function firstTimeline(job: EditJob, note: (t: string) => Promise<unknown>
   await note("Laying out the first timeline");
   const sources = sourcesOf(db, job.projectId);
   const { planner, ai: _ai, ...body } = await makePlan({ projectId: job.projectId, aspect: project.aspect, sources, refs: db.editReferences.filter(r => r.projectId === job.projectId), brief: project, rulesOnly: true });
-  const open = validatePlan(JSON.parse(JSON.stringify(openTimeline(body, sources))), job.projectId, db.editMedia);
-  return repo.update(d => held(d, job) && latestVersion(d, job.projectId) || addPlan(d, job.projectId, open, { planner, changes: ["First timeline: pauses and false starts removed"], key: `timeline:${job.id}` }).version);
+  const known = recall(db, project, "app"), styled = applyStyle(openTimeline(body, sources), known.rules, sources, project, [], "rough");
+  const open = validatePlan(JSON.parse(JSON.stringify(styled.body)), job.projectId, db.editMedia);
+  return repo.update(d => held(d, job) && latestVersion(d, job.projectId) || addPlan(d, job.projectId, open, { planner, changes: ["First timeline: pauses and false starts removed", ...styled.changes.map(c => `${c}, from the client's style`)], memory: remembered(known, styled.changes), key: `timeline:${job.id}` }).version);
 }
 
 /** The footage of a project. With a version, also what the captions say in it and in the versions it was made from. */
@@ -304,7 +315,7 @@ async function runRevision(job: EditJob, note: (t: string) => Promise<unknown>) 
   let body = validatePlan(applied.body, job.projectId, db.editMedia), model: string | undefined, note_ = "Read by rules";
   if (useAgent) {
     const said = sources.flatMap(s => s.analysis.transcript.segments.map(t => t.text)).concat(body.clips.flatMap(c => c.captions.map(q => q.text))).join(" ");
-    const workspace = { body, sources, ctx: { brief: project, assets: broll }, media: db.editMedia, projectId: job.projectId, said, changes: [] as string[] };
+    const workspace = { body, sources, ctx: { brief: { ...project, memory: recall(db, project, readerNow()) }, assets: broll }, media: db.editMedia, projectId: job.projectId, said, changes: [] as string[] };
     try {
       const done = await runAgent(unread.join(". "), workspace, note);
       body = workspace.body;

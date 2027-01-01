@@ -87,6 +87,11 @@ key. Editing by hand never asks a model, and nothing switches from one service t
 Code: `lib/ai/registry.ts` (providers, prices, permission), `service.ts` (the one way to ask a model), `vault.ts` (keys),
 `prefs.ts` (`ai-settings.json` in the data folder), `integrations.ts` (the page). To add a provider, implement `LlmProvider`.
 
+## Clients and styles
+**Editor, Clients and styles** keeps how each client's videos should look. Choose the client when you create a project. "Save
+this look for the client" takes over the look of a finished edit, and "Remember this for" under a change request decides whether
+it counts for this version, this project or the client. Code: `lib/edit/memory.ts`.
+
 ## Edit with your own AI app (MCP prototype)
 Claude Code, Claude Desktop or another MCP client makes the creative decisions; Reeloveya keeps the project and does the
 video work here. Keep the project open in the browser: the timeline changes as the AI app edits, without a reload.
@@ -187,6 +192,7 @@ is not exposed. There is no approve tool.
     npm run test:editor                        # editor in the browser: revisions, approval, export; mocked model and transcriber, port 3203
     npm run test:editor:live                   # MCP bridges, live timeline, reconnect, consent; mocked transcriber, port 3204
     npm run test:editor:manual                 # editing by hand; port 3205
+    npm run test:memory                        # clients, styles and remembered feedback; port 3207
     npm run test:ai                            # AI Integrations page, stand-in services, made-up key; port 3206
     TEST_DATABASE_URL=postgres://… npx tsx --test tests/unit/edit.test.ts   # editor on PostgreSQL + pg-boss
     npm run test:providers                     # live-mode UI, fake providers, port 3201

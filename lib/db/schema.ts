@@ -24,6 +24,10 @@ export const aiCalls = table("ai_calls");
 export const activity = table("activity");
 
 export const editProjects = table("edit_projects"); // parent_id is the owner
+// Editing memory: clients, the versions of their style, and a notebook that is only added to.
+export const clients = table("clients");
+export const clientStyles = table("client_styles");
+export const editMemory = table("edit_memory");
 // Everything else in the editor belongs to a project and is removed with it.
 const owned = (name: string) => pgTable(name, {
   id: text("id").primaryKey(),

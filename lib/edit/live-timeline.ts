@@ -7,6 +7,7 @@ import type { Database } from "../types.ts";
 import type { Operation } from "../mcp/editor-schema.ts";
 import { keyword } from "./director.ts";
 import { carried, sourcesOf } from "./jobs.ts";
+import { note, respelled } from "./memory.ts";
 import { planBody, validatePlan } from "./plan.ts";
 import { applyOps, type Op } from "./revise.ts";
 import type { Source } from "./select.ts";
@@ -192,6 +193,11 @@ export async function applyTimeline(who: Principal, projectId: string, base: num
     }
     for (const c of body.clips) for (const q of c.captions) if (body.stage === "edit" && q.key === undefined) { const k = keyword(q.text); if (k) q.key = k; }
     if (isDeepStrictEqual(JSON.parse(JSON.stringify(body)), JSON.parse(JSON.stringify(planBody(current))))) throw new AppError("That would change nothing: the timeline already looks like this.", 422);
-    return { version: addPlan(db, projectId, body, { ai: carried(current, body), planner, parentVersion: head, changes: changes.map(c => c.slice(0, 300)), key }).version, changes };
+    const made = addPlan(db, projectId, body, { ai: carried(current, body), planner, parentVersion: head, changes: changes.map(c => c.slice(0, 300)), key });
+    if (own) {
+      const spellings = ops.flatMap(o => { const was = o.op === "caption_edit" && o.text ? current.clips.find(c => c.id === o.clip)?.captions[o.line - 1]?.text : undefined; return was && o.op === "caption_edit" ? respelled(was, o.text!) : []; });
+      if (spellings.length) note(db, project.ownerId, { kind: "corrected", scope: "video", projectId, version: made.version, data: { spellings: spellings.slice(0, 20) } });
+    }
+    return { version: made.version, changes };
   });
 }

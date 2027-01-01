@@ -20,7 +20,10 @@ const maps = [
   // Projects first: the rows below reference them.
   ["editProjects", t.editProjects, true], ["editMedia", t.editMedia, false], ["editAnalyses", t.editAnalyses, false],
   ["editReferences", t.editReferences, false], ["editPlans", t.editPlans, false], ["editJobs", t.editJobs, false],
+  ["clients", t.clients, false], ["clientStyles", t.clientStyles, false], ["editMemory", t.editMemory, false],
 ] as const;
+// A database from before one of these migrations keeps serving everything else.
+const LATER: Record<string, string> = { editProjects: "edit_jobs", editMedia: "edit_jobs", editAnalyses: "edit_jobs", editReferences: "edit_jobs", editPlans: "edit_jobs", editJobs: "edit_jobs", clients: "edit_memory", clientStyles: "edit_memory", editMemory: "edit_memory" };
 
 const rowId = (name: string, r: any) => (name === "profiles" ? `${r.synthetic ? "syn:" : ""}${r.username.toLowerCase()}` : keyOf(r));
 const toRow = (name: string, r: any): Row => {
@@ -34,11 +37,10 @@ export function postgresRepository(url: string) {
   const pool = new pg.Pool({ connectionString: url, max: 5 });
   const db = drizzle(pool);
 
-  // A database that has not been migrated for the video editor keeps serving everything else.
-  let editorReady = false;
+  const there = new Set<string>();
   const available = async (tx: typeof db) => {
-    if (!editorReady) editorReady = !!(await tx.execute(sql`select to_regclass('edit_jobs') as t`)).rows[0]?.t;
-    return maps.filter(([name]) => editorReady || !name.startsWith("edit"));
+    for (const t of new Set(Object.values(LATER))) if (!there.has(t) && (await tx.execute(sql`select to_regclass(${t}) as t`)).rows[0]?.t) there.add(t);
+    return maps.filter(([name]) => !LATER[name] || there.has(LATER[name]));
   };
 
   async function load(tx: typeof db): Promise<Database> {
@@ -55,7 +57,8 @@ export function postgresRepository(url: string) {
   }
 
   async function save(tx: typeof db, before: Map<string, Map<string, string>>, after: Database, versions: Set<string>) {
-    if (!(await available(tx)).some(([n]) => n === "editJobs") && (after.editProjects?.length ?? 0) > 0)
+    const can = new Set((await available(tx)).map(([n]) => n as string));
+    if (Object.keys(LATER).some(n => !can.has(n) && ((after as any)[n]?.length ?? 0) > 0))
       throw new Error("The database is missing the video editor tables. Run: npm run db:migrate");
     for (const [name, table, newestFirst] of await available(tx)) {
       const old = before.get(name)!;

@@ -1,5 +1,6 @@
 /** Turns an approved rough cut into scenes. Choices come from the storyboard (a model, see storyboard.ts); what is
  *  here is the mechanics, and a deliberately plain fallback that works on any topic in any language. */
+import type { Recall } from "./recall.ts";
 import { readable } from "./written.ts";
 import { cropFor, FPS, MAX_CLIPS } from "./timeline.ts";
 import { cueWords, figures, sameWord } from "./sound.ts";
@@ -15,7 +16,7 @@ export function keyword(text: string): string | undefined {
 
 export const wordsOf = cueWords;
 
-export interface Context { brief?: Pick<EditProject, "context" | "instructions" | "brand"> & Partial<Pick<EditProject, "id" | "cloud">>; assets: EditMedia[] }
+export interface Context { brief?: Pick<EditProject, "context" | "instructions" | "brand"> & Partial<Pick<EditProject, "id" | "cloud">> & { memory?: Recall }; assets: EditMedia[] }
 
 /** Uploaded pictures whose file name is said in these words. */
 export function namedPictures(cues: Cue[], assets: EditMedia[]): string[] {

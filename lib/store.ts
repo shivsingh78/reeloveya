@@ -31,8 +31,9 @@ export const repo: Repository = {
   close: async () => { await g.reeloveyaRepo?.repo.close(); delete g.reeloveyaRepo; },
 };
 
-export function log(db: Database, text: string) {
-  db.activity.unshift({ id: newId(), at: now(), text });
+/** With an owner, only that person sees the entry: names of projects and clients are theirs. */
+export function log(db: Database, text: string, ownerId?: string) {
+  db.activity.unshift({ id: newId(), at: now(), text, ...(ownerId ? { ownerId } : {}) });
   db.activity.length = Math.min(db.activity.length, 30);
 }
 

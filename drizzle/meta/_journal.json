@@ -15,6 +15,13 @@
       "when": 1798635394636,
       "tag": "0001_video_editor",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798799347565,
+      "tag": "0002_editing_memory",
+      "breakpoints": true
     }
   ]
 }

@@ -9,6 +9,8 @@ export interface EditProject {
   approval?: Approval; // cleared by every new plan version
   roughApproval?: Approval;
   run?: number; // workflow thread number
+  clientId?: string;
+  style?: StyleRules; // kept for this project only; it goes before the client's style
   /** What the owner lets an outside AI app read. Nothing until they say so in the editor. */
   sharing?: { text: boolean; frames: boolean; by: string; at: string };
   /** The one company whose model, asked by this app, may read this project's words. */
@@ -115,6 +117,23 @@ export interface PlanBody {
   limitations: string[];
   provenance: { references: string[]; analyses: string[] };
 }
+/** How a client's videos should look. Every field is optional: what is not said is left to the video. */
+export interface StyleRules {
+  captions?: Partial<Omit<PlanBody["captions"], "enabled">>; zoom?: "none" | "punch" | "slow"; transition?: "cut" | "fade" | "crossfade"; pace?: "fast" | "medium" | "slow";
+  color?: ColorPreset; brand?: string; targetSec?: number;
+  rules?: string[]; // in words, for whoever plans
+  spellings?: { heard: string; written: string }[]; avoid?: SceneSpec["template"][];
+  pictures?: string[]; // given to every new video of the client
+}
+export interface Client { id: string; ownerId: string; name: string; createdAt: string }
+/** One version of a client's style. Never changed; going back makes a new one. */
+export interface ClientStyle { id: string; ownerId: string; clientId: string; version: number; rules: StyleRules; why: string; by: string; createdAt: string; restores?: number }
+/** One entry of the notebook. Never changed: taking one back adds "forgotten". */
+export interface MemoryEvent {
+  id: string; ownerId: string; at: string; kind: "approved" | "rejected" | "corrected" | "style" | "forgotten"; scope: "video" | "project" | "style";
+  projectId?: string; clientId?: string; version?: number; reason?: string; of?: string; key?: string;
+  data?: { rules?: StyleRules; spellings?: { heard: string; written: string }[]; version?: number; about?: string[]; hook?: string; opening?: string; graphics?: string[]; seconds?: number; cutsPerMinute?: number; look?: StyleRules; score?: number; findings?: string[] };
+}
 export interface AiReport { calls: number; asked: number; accepted: number; retried: number; failures: string[]; fallback: { scene: number; why: string }[] }
 export interface EditPlan extends PlanBody {
   id: string; version: number; createdAt: string;
@@ -123,6 +142,8 @@ export interface EditPlan extends PlanBody {
   ai?: AiReport;
   parentVersion?: number; changes?: string[]; feedback?: string;
   key?: string; // makes creation idempotent
+  /** What was remembered when this version was planned. */
+  memory?: { clientId?: string; style?: number; examples: string[]; applied: string[] };
   restores?: number; // made by undo or redo: the version whose contents this is
   redo?: number[]; // versions that were undone, latest last
 }

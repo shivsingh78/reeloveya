@@ -1,5 +1,6 @@
 /** The model proposes a scene for each beat; this file decides what is acceptable. Nothing the model writes is
  *  trusted as markup, timing or fact: figures and claims must have been said, and times come from the words. */
+import { forModel } from "./recall.ts";
 import { z } from "zod";
 import { bare, namedPictures, sceneFor, wordsOf, type Context } from "./director.ts";
 import { contentWords, figures, sameWord } from "./sound.ts";
@@ -28,7 +29,7 @@ export type BeatChoice = z.infer<typeof beatChoice>;
 export function request(numbers: number[], all: Clip[], ctx: Context, previous: string[], notes: Map<number, string> = new Map()) {
   const speech = (i: number) => all[i]?.captions.map(q => q.text).join(" ") ?? "";
   return {
-    about: ctx.brief?.context?.slice(0, 400) || undefined, instructions: ctx.brief?.instructions?.slice(0, 400) || undefined, brand: ctx.brief?.brand,
+    about: ctx.brief?.context?.slice(0, 400) || undefined, instructions: ctx.brief?.instructions?.slice(0, 400) || undefined, brand: ctx.brief?.brand, client: forModel(ctx.brief?.memory),
     wholeVideo: all.map((_, i) => speech(i)).join(" ").slice(0, 1200),
     pictures: ctx.assets.filter(a => !a.probe.duration).map(a => a.name).slice(0, 20),
     scenesSoFar: previous.slice(-3),

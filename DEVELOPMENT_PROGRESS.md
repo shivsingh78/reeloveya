@@ -6,7 +6,7 @@ Roadmap to an installable Windows video editor. Branch `feat/hybrid-manual-edito
 | 0 | Known defects, manual editor, playback | Done | `2a7be01` `11f968c` `8b3436d` |
 | 1 | AI provider interface | Done with stand-in services; **no real service has been called** | `18a9c17` |
 | 2 | AI Integrations page | Done | `18a9c17` |
-| 3 | Editing memory, versioned style profiles | Not started | |
+| 3 | Editing memory, versioned style profiles | Done | @MEM@ |
 | 4 | SQLite store, persistent jobs | Not started | |
 | 5 | Bulk editing, review gallery | Not started | |
 | 6 | Visual and audio quality checks | Not started (a first review after each preview exists) | |
@@ -31,14 +31,33 @@ Defects found on the way, fixed:
 - Another website could send changes to an open demo-mode app through the browser. Refused now.
 - `test:e2e` had failed since `ef3c2e0`: it added accounts while the app ran.
 
+## Phase 3: editing memory
+- **Clients** have a style with versions (`lib/edit/memory.ts`). A version is never changed; going back makes a new one, and a
+  save made on an older version is refused.
+- **Feedback** goes as far as the person says: this version (the default), this project, or a new version of the client's style.
+  What was corrected in two videos is suggested, never added by itself.
+- **Applied** through the same operations as every other edit, when a video is planned or composed. Instructions typed for a
+  video win over the style.
+- **Approved videos** guide the next one of the same client: opening, graphics, length and pace, nearest subject first. This is
+  a notebook of examples; no model is trained.
+- **Same memory for everyone** who plans: rules, Ollama, OpenAI, Anthropic and outside AI apps. Words of an earlier video go to
+  a company or app only if that video's own permission allows it.
+- **Isolation:** by account and by client. Deleting a client deletes all that was remembered, including forgotten entries.
+- Rules written in words need a model. Without one they are kept and shown, but not followed.
+- PostgreSQL needs `npm run db:migrate` (`0002_editing_memory.sql`, adds three tables). It was run only on a throwaway database.
+
+Defects found on the way, fixed: the overview named every editing project to all accounts; plans by OpenAI or Anthropic were
+labelled "rules" in the history; unit tests did not clear `ANTHROPIC_*` from the shell.
+
 ## Test results
 2027-01-01, WSL laptop. Models, services and the transcriber were stand-ins; rendering and Windows encryption were real.
 
 | Check | Result |
 |---|---|
-| Unit tests | 153 of 153 |
+| Unit tests | 161 of 161 |
 | `test:e2e` / `test:editor` / `test:editor:live` / `test:editor:manual` | 48 / 40 / 39 / 42 checks, all pass |
-| `test:ai` / `test:providers` / `test:ollama:mock` | 28 / 16 / 14 checks, all pass |
+| `test:memory` / `test:ai` / `test:providers` / `test:ollama:mock` | 18 / 28 / 16 / 14 checks, all pass |
+| `test:db`, PostgreSQL 17 in a throwaway container | 5 of 5, including recovery after a killed process |
 | Typecheck, lint, build | Pass |
 | `npm audit --omit=dev` | 0 vulnerabilities |
 
@@ -46,7 +65,6 @@ Defects found on the way, fixed:
 - Prices are list prices stored in the code (OpenAI 2026-12-30, Anthropic 2026-12-10). They do not update themselves.
 - Haiku 5.5 is counted at its long-prompt price, so its cost is overstated.
 - The use of a subscription through MCP cannot be measured here.
-- PostgreSQL tests were not run: they need a database server.
 - Nobody has listened to or judged the edited results yet. See PROGRESS.md for older limits.
 
 ## Needs the owner

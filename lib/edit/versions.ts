@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import type { Principal } from "../auth.ts";
 import { AppError, log, newId, now, repo } from "../store.ts";
 import type { Database } from "../types.ts";
+import { remember } from "./memory.ts";
 import { planBody } from "./plan.ts";
 import { owned } from "./service.ts";
 import type { EditPlan, PlanBody } from "./types.ts";
@@ -21,7 +22,7 @@ export function planAt(db: Database, projectId: string, version: number): EditPl
 }
 
 /** Adds the next version. Any earlier approval stops counting. Run inside repo.update. */
-export function addPlan(db: Database, projectId: string, body: PlanBody, extra: Pick<EditPlan, "planner" | "ai" | "parentVersion" | "changes" | "feedback" | "key">): EditPlan {
+export function addPlan(db: Database, projectId: string, body: PlanBody, extra: Pick<EditPlan, "planner" | "ai" | "parentVersion" | "changes" | "feedback" | "key" | "memory">): EditPlan {
   const existing = extra.key ? db.editPlans.find(p => p.projectId === projectId && p.key === extra.key) : undefined;
   if (existing) return existing;
   const plan: EditPlan = { ...body, ...extra, id: newId(), version: latestVersion(db, projectId) + 1, createdAt: now() };
@@ -29,7 +30,7 @@ export function addPlan(db: Database, projectId: string, body: PlanBody, extra: 
   const project = db.editProjects.find(p => p.id === projectId)!;
   delete project.approval;
   project.updatedAt = now();
-  log(db, `Editing plan v${plan.version} created: ${project.name}`);
+  log(db, `Editing plan v${plan.version} created: ${project.name}`, project.ownerId);
   return plan;
 }
 
@@ -43,7 +44,8 @@ export async function approve(who: Principal, projectId: string, version: number
     const approval = { version, planHash: planHash(plan), by: who.id, at: now() };
     // The rough cut is approved to compose on it; only a finished edit can be approved for export.
     if (plan.stage === "rough") project.roughApproval = approval; else project.approval = approval;
-    log(db, `${plan.stage === "rough" ? "Rough cut" : "Edit"} v${version} approved: ${project.name}`);
+    if (plan.stage !== "rough") remember(db, project, plan);
+    log(db, `${plan.stage === "rough" ? "Rough cut" : "Edit"} v${version} approved: ${project.name}`, project.ownerId);
     return approval;
   });
 }

@@ -13,6 +13,7 @@ import { calloutsFor, cutawaysFor, emphatic } from "./context.ts";
 import { mergeStyle, fromDescription } from "./references.ts";
 import { fitTarget, refine, type Dropped, type Segment, type Source } from "./select.ts";
 export type { Segment, Source } from "./select.ts";
+import { forModel, type Recall } from "./recall.ts";
 import { LAYOUTS, TEMPLATES } from "./types.ts";
 import type { AiReport, Aspect, Characteristics, Clip, EditMedia, EditPlan, EditReference, MediaAnalysis, PlanBody } from "./types.ts";
 
@@ -154,7 +155,7 @@ export function fallbackChoice(segments: Segment[], style: Characteristics): Cho
   };
 }
 
-export interface Brief { context?: string; instructions?: string; targetSec?: number; brand?: string; id?: string; cloud?: { provider: string } }
+export interface Brief { context?: string; instructions?: string; targetSec?: number; brand?: string; id?: string; cloud?: { provider: string }; memory?: Recall }
 
 /** Divides a long take at sentence ends or pauses, so framing can change without touching the sound. */
 function splitLong(s: Segment, analysis: MediaAnalysis, every: number): Segment[] {
@@ -250,7 +251,8 @@ export async function makePlan(input: { projectId: string; aspect: Aspect; sourc
   const started = Date.now();
   const brief = input.brief ?? {};
   // What the user typed for this edit outranks any reference.
-  const style: Characteristics = { ...mergeStyle(input.refs), ...fromDescription(brief.instructions ?? "") };
+  // The client's usual style comes last, what was kept for this project goes before its references.
+  const style: Characteristics = { ...brief.memory?.base, ...mergeStyle(input.refs), ...brief.memory?.own, ...fromDescription(brief.instructions ?? "") };
   const { segments, limitations } = segmentsOf(input.sources, true);
   const { units: all, dropped } = refine(segments, input.sources);
   const about = `${brief.context ?? ""} ${brief.instructions ?? ""}`;
@@ -273,6 +275,7 @@ export async function makePlan(input: { projectId: string; aspect: Aspect; sourc
       about: brief.context?.slice(0, 300) || undefined, instructions: brief.instructions?.slice(0, 300) || undefined,
       segments: listable ? units.map(s => ({ ...(choosing ? { id: s.id } : {}), seconds: Math.round((s.end - s.start) * 10) / 10, speech: s.text.slice(0, 80) })) : `${units.length} segments`,
       ...(choosing ? {} : { keep: "All segments are kept. Return keep as []" }),
+      client: forModel(brief.memory),
       reference: { ...style, notes: input.refs.filter(r => r.status === "usable" && r.text).map(r => r.text!.slice(0, 200)).join(" ").slice(0, 400) || undefined },
     };
     const total = units.reduce((n, s) => n + s.end - s.start, 0);
@@ -304,6 +307,6 @@ export async function makePlan(input: { projectId: string; aspect: Aspect; sourc
 
 /** The editable part of a stored plan, without its bookkeeping. */
 export function planBody(plan: EditPlan): PlanBody {
-  const { id: _i, version: _v, createdAt: _c, planner: _p, ai: _a, parentVersion: _pv, changes: _ch, feedback: _f, key: _k, restores: _r, redo: _u, ...body } = plan;
+  const { id: _i, version: _v, createdAt: _c, planner: _p, ai: _a, parentVersion: _pv, changes: _ch, feedback: _f, key: _k, restores: _r, redo: _u, memory: _m, ...body } = plan;
   return body;
 }

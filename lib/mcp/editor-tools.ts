@@ -10,6 +10,7 @@ import { cancelJob, sourcesOf, startJob } from "../edit/jobs.ts";
 import { applyTimeline, undoable } from "../edit/live-timeline.ts";
 import { projectDir } from "../edit/render.ts";
 import { addMedia, createProject, owned } from "../edit/service.ts";
+import { recall } from "../edit/memory.ts";
 import { mergeStyle } from "../edit/references.ts";
 import { planDuration } from "../edit/timeline.ts";
 import { latestVersion, planAt } from "../edit/versions.ts";
@@ -124,6 +125,7 @@ const run: Record<ToolName, (a: Args, who: Principal, agent: string) => Promise<
         face: x.subject ? { x: r2(x.subject.cx), y: r2(x.subject.cy), size: r2(x.subject.size) } : x.subjectNote ?? "not looked for",
       })),
       pictures: db.editMedia.filter(m => m.projectId === p.id && m.role === "broll").map(m => m.name), sounds: db.editMedia.filter(m => m.projectId === p.id && m.role === "music").map(m => ({ name: m.name, seconds: m.probe.duration })),
+      client_style: (k => k.style || k.examples.length || Object.keys(k.rules).length ? { version: k.style, rules: k.rules, approved_before: k.examples.map(({ project: _p, ...e }) => e), note: "How this client's videos should look, and what was approved before. Follow it unless the brief says otherwise." } : undefined)(recall(db, p, "app")),
       reference_style: mergeStyle(db.editReferences.filter(r => r.projectId === p.id)), graphics: GRAPHICS,
       limits: "No visual model has looked at the picture. Known are only the words, the pauses, scene changes and where a face is.",
     };

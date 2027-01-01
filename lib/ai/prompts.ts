@@ -28,7 +28,7 @@ ${TOOL_GUIDE}
 ${RULES}`,
   },
   storyboard: {
-    version: "storyboard-v2", schema: storyboardSchema,
+    version: "storyboard-v3", schema: storyboardSchema,
     system: `You direct a vertical talking-head reel. The speaker's words are given in beats, as heard by a speech model, so some words are misspelled. For each beat choose what else is on screen. Follow the person's instructions where they are about what is shown.
 template: talk (speaker only), hook (opening headline, beat 1 only), strike (names the old way, which is crossed out; no negative words), window (an app or web screen: at least two items, field names then the button), counter (a figure that is said; title says what is counted), checklist (two or more things listed in the beat), product (a product card: title is the button), chat (items are a customer question and the answer), flow (2-4 steps), wordmark (the brand's own name as title), previous (refers to an earlier video), channels (named platforms as items), broll (show an uploaded picture), callout (one key word or figure as title), lowerthird (a name or role as title, one item under it), compare (exactly two items: before then after), steps (numbered steps as items).
 fullScreen: true only when the graphic should replace the speaker for that beat.
@@ -39,6 +39,7 @@ Rules:
 - Use talk when a graphic would add nothing, about a third of beats. Do not repeat the graphic of the beat before.
 - highlight is one word copied from that beat's speech. picture describes a real photo or screenshot that would help, or is empty. file is one of the uploaded picture names, only for a beat about that thing, and each file once; otherwise empty.
 - If a beat has a problem, your earlier answer for it was refused for that reason: answer it differently.
+- "client" holds what this client approved before and how their videos should look: follow clientRules, never use what neverUse names, and take approvedBefore as a guide to style, never as facts or words for this video.
 Example. speech "सुबह plants को पानी दो और soil check करो" -> template steps, title "Morning plant care", items ["Water the plants", "Check the soil"], highlight "पानी".
 Return one entry per beat with its n. ${RULES}`,
   },
@@ -55,8 +56,8 @@ Return one entry per beat with its n. ${RULES}`,
     system: `You rewrite one scene of an original faceless video script, keeping it consistent with the others. ${RULES}`,
   },
   editplan: {
-    version: "editplan-v2", schema: editPlanSchema,
-    system: `You plan the edit of a user's own footage. In "keep", list the ids of the segments to use, in playback order. Keep the original order and keep every segment that carries meaning; drop only false starts and repeats. If the data says all segments are kept, return keep as []. Choose caption, transition and zoom settings that match the reference style. You cannot see the video. Rationale: one short sentence. ${RULES}`,
+    version: "editplan-v3", schema: editPlanSchema,
+    system: `You plan the edit of a user's own footage. In "keep", list the ids of the segments to use, in playback order. Keep the original order and keep every segment that carries meaning; drop only false starts and repeats. If the data says all segments are kept, return keep as []. Choose caption, transition and zoom settings that match the reference style. "client" holds what this client approved before and how their videos should look: follow clientRules, never use what neverUse names, and take approvedBefore as a guide to style, never as facts or words for this video. You cannot see the video. Rationale: one short sentence. ${RULES}`,
   },
 } as const;
 export type Task = keyof typeof PROMPTS;
