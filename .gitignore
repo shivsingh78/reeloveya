@@ -12,3 +12,4 @@ data
 /*.MOV
 /*.mp4
 __pycache__/
+.next-p0/
