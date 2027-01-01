@@ -8,7 +8,7 @@ Roadmap to an installable Windows video editor. Branch `feat/hybrid-manual-edito
 | 2 | AI Integrations page | Done | `18a9c17` |
 | 3 | Editing memory, versioned style profiles | Done | `ef3e4ce` |
 | 4 | SQLite store, persistent jobs | Done; **the real data has not been moved** (needs the owner's yes) | `258bb24` |
-| 5 | Bulk editing, review gallery | Done, with generated footage only | HASH5 |
+| 5 | Bulk editing, review gallery | Done, with generated footage only | `db7d503` |
 | 6 | Visual and audio quality checks | Not started (a first review after each preview exists) | |
 | 7 | Electron app | Not started | |
 | 8 | Windows installer | Not started. Nothing has run natively on Windows | |
