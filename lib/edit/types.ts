@@ -16,7 +16,7 @@ export interface MediaProbe {
   duration: number; width: number; height: number; fps: number; videoCodec: string; audioCodec?: string; hasAudio: boolean; container: string;
 }
 export interface EditMedia {
-  id: string; projectId: string; role: "raw" | "reference" | "broll"; name: string; file: string; sha256: string; sizeBytes: number; createdAt: string; probe: MediaProbe;
+  id: string; projectId: string; role: "raw" | "reference" | "broll" | "music"; name: string; file: string; sha256: string; sizeBytes: number; createdAt: string; probe: MediaProbe;
 }
 export interface Word { start: number; end: number; word: string; p?: number } // p: how sure the speech model was
 export interface Transcript {
@@ -62,6 +62,8 @@ export interface SceneSpec {
   /** What the scene has, lacks or could use, and what is shown if nothing is uploaded. */
   need?: { status: "available" | "missing" | "generatable" | "optional"; what: string; fallback: string };
   reason: string;
+  /** Set by hand. dx and dy move a floating graphic, as shares of the frame. */
+  hidden?: true; dx?: number; dy?: number; scale?: number; opacity?: number;
 }
 /** Times are in the clip's own source file. */
 export interface Callout { start: number; end: number; text: string }
@@ -76,14 +78,32 @@ export interface Clip {
   tail?: number; // seconds the last frame is held, for the end card
   /** Zoom set by hand: at a source time, how close (1 is the whole frame) and the point (0 to 1) that keeps its place. */
   keyframes?: { at: number; scale: number; x: number; y: number }[];
+  volume?: number; // 1 is as recorded
   track?: [number, number][]; // [seconds from the clip start, cropX], to follow the speaker
 }
+export type FontName = "poppins" | "noto";
+/** Colours are #rrggbb. x is the middle and y the top of the lines, as shares of the frame; both replace `position`. */
+export interface CaptionStyle { font?: FontName; color?: string; background?: string; highlight?: string; scale?: number; align?: "left" | "center" | "right"; x?: number; y?: number }
+/** A title or picture placed by hand. Positions are shares of the frame and name its middle. */
+export interface Element {
+  id: string; kind: "text" | "image"; clip: string; at: number; seconds: number; // from this moment of this clip, for so long
+  x: number; y: number; width: number; rotation?: number; opacity?: number; under?: true; hidden?: true;
+  text?: string; font?: FontName; size?: number; color?: string; background?: string; align?: "left" | "center" | "right";
+  asset?: string; crop?: { x: number; y: number; w: number; h: number };
+  moves?: { at: number; x: number; y: number; scale: number }[]; // seconds from its start
+}
+/** Background sound. volume 1 is as loud as the speech; `under` is how many dB it stays below while someone speaks. */
+export interface Music { mediaId: string; volume: number; from?: number; fadeIn?: number; fadeOut?: number; under: number }
 export type ColorPreset = "none" | "natural" | "warm" | "cool" | "punchy";
 export type RemovalReason = "silence" | "not selected" | "false start" | "repeated" | "filler" | "feedback";
 export interface PlanBody {
   projectId: string; aspect: Aspect; sources: string[]; clips: Clip[];
-  captions: { enabled: boolean; position: "bottom" | "middle" | "top"; size: "medium" | "large"; animation?: "none" | "rise" | "word" };
-  audio: { keepOriginal: true; normalize?: boolean };
+  captions: { enabled: boolean; position: "bottom" | "middle" | "top"; size: "medium" | "large"; animation?: "none" | "rise" | "word" } & CaptionStyle;
+  /** Free layers over the video, from the back to the front. */
+  elements?: Element[];
+  /** Layers nobody may change until they are unlocked. */
+  locks?: string[];
+  audio: { keepOriginal: true; normalize?: boolean; volume?: number; fadeIn?: number; fadeOut?: number; music?: Music };
   color?: ColorPreset;
   brand?: string;
   stage?: "rough" | "edit"; // rough: cuts and framing only, approved before any composing
@@ -103,6 +123,7 @@ export interface EditPlan extends PlanBody {
   restores?: number; // made by undo or redo: the version whose contents this is
   redo?: number[]; // versions that were undone, latest last
 }
+export type PlanSummary = Pick<EditPlan, "id" | "version" | "createdAt" | "planner" | "parentVersion" | "changes" | "stage" | "restores" | "redo">;
 /** Something the check of a finished preview measured or found in its plan. */
 export interface Finding {
   scene: number; time: number; code: string; severity: "blocking" | "major" | "minor";

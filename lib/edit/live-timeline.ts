@@ -32,10 +32,11 @@ export const undoable = (db: Database, projectId: string) => {
   return { undo: shown.version > 1 ? { undone: shown.version, to: contents(db, projectId, shown.version - 1) } : undefined, redo: planAt(db, projectId, head).redo?.at(-1) };
 };
 
-function graphic(o: Extract<Operation, { op: "graphic" }>, c: Clip, assets: EditMedia[], said: string, project: EditProject): SceneSpec {
+function graphic(o: Extract<Operation, { op: "graphic" }>, c: Clip, assets: EditMedia[], said: string, project: EditProject, own = false): SceneSpec {
   const refuse = (why: string): never => { throw new AppError(why, 422); };
   if (o.template === "talk") return { template: "talk", layout: "full", reason: "The speaker" };
-  const text = (s: string) => grounded(s, `${said} ${project.brand ?? ""}`) ?? refuse(`"${s}" states a figure or a claim that is not said in the footage`);
+  // A person answers for the figures and claims they type themselves; an AI app may only repeat what was said.
+  const text = (s: string) => grounded(s, `${said} ${project.brand ?? ""} ${own ? s : ""}`) ?? refuse(`"${s}" states a figure or a claim that is not said in the footage`);
   const pictures = (o.pictures ?? []).map(name => assets.find(a => a.name === name && !a.probe.duration)?.id ?? refuse(`There is no uploaded picture called "${name}"`));
   const words = cueWords(c.captions), length = c.end - c.start, items = o.items ?? [];
   const spec: SceneSpec = {
@@ -60,7 +61,9 @@ function graphic(o: Extract<Operation, { op: "graphic" }>, c: Clip, assets: Edit
 }
 
 /** Turns one request into the editor's own operations, against the timeline as it is at that moment. */
-function translate(o: Operation, body: PlanBody, sources: Source[], assets: EditMedia[], project: EditProject): Op[] {
+function translate(o: Operation, body: PlanBody, sources: Source[], media: EditMedia[], project: EditProject, own: boolean): Op[] {
+  const assets = media.filter(m => m.role === "broll"), said = () => sources.flatMap(s => s.analysis.transcript.segments.map(t => t.text)).concat(body.clips.flatMap(x => x.captions.map(q => q.text))).join(" ");
+  const written = (s: string) => { if (!own && grounded(s, `${said()} ${project.brand ?? ""}`) === null) throw new AppError(`"${s}" states a figure or a claim that is not said in the footage`, 422); return s; };
   const find = (name: string): string => {
     if (!name.startsWith("@")) return name;
     const t = Number(name.slice(1)), hits = body.clips.filter(c => t >= c.start && t < c.end);
@@ -85,10 +88,38 @@ function translate(o: Operation, body: PlanBody, sources: Source[], assets: Edit
     case "captions": {
       const { op: _op, ...set } = o, given = Object.fromEntries(Object.entries(set).filter(([, v]) => v !== undefined));
       if (!Object.keys(given).length) throw new AppError("Say what should change about the captions", 422);
-      return [{ op: "captions", ...given }];
+      return [{ op: "captions", ...given } as Op];
     }
     case "caption_text": return [{ op: "captionText", from: o.from, to: o.to }];
-    case "graphic": { const c = one(o.clip), said = sources.flatMap(s => s.analysis.transcript.segments.map(t => t.text)).concat(body.clips.flatMap(x => x.captions.map(q => q.text))).join(" "); return [{ op: "scene", clip: c.id, spec: graphic(o, c, assets, said, project) }]; }
+    case "graphic": { const c = one(o.clip); return [{ op: "scene", clip: c.id, spec: graphic(o, c, assets, said(), project, own) }]; }
+    case "caption_edit": return [{ op: "captionEdit", clip: one(o.clip).id, line: o.line, text: o.text === undefined ? undefined : written(o.text), start: o.start, end: o.end }];
+    case "caption_add": return [{ op: "captionAdd", clip: one(o.clip).id, text: written(o.text), start: o.start, end: o.end }];
+    case "graphic_style": return [{ op: "sceneStyle", clip: one(o.clip).id, hidden: o.hidden, dx: o.dx, dy: o.dy, scale: o.scale, opacity: o.opacity }];
+    case "layer_add": {
+      const c = one(o.clip), { op: _op, clip: _clip, picture, under, hidden, background, crop, moves, ...rest } = o;
+      if (o.at < c.start || o.at >= c.end) throw new AppError(`${o.at} s is outside clip ${c.id} (${c.start} to ${c.end} s)`, 422);
+      const asset = o.kind === "image" ? assets.find(a => a.name === picture && !a.probe.duration)?.id ?? (() => { throw new AppError(`There is no uploaded picture called "${picture ?? ""}"`, 422); })() : undefined;
+      if (o.kind === "text") written(o.text ?? "");
+      return [{ op: "layerAdd", layer: { ...rest, clip: c.id, seconds: o.seconds ?? 3, x: o.x ?? 0.5, y: o.y ?? 0.3, width: o.width ?? (o.kind === "text" ? 0.85 : 0.5), ...(asset ? { asset } : {}), ...(under ? { under: true } : {}), ...(hidden ? { hidden: true } : {}), ...(background ? { background } : {}), ...(crop ? { crop } : {}), ...(moves?.length ? { moves } : {}) } }];
+    }
+    case "layer_edit": {
+      const { op: _op, layer, clip, moves, under, hidden, ...set } = o;
+      if (o.text) written(o.text);
+      return [{ op: "layerEdit", id: layer, set: { ...set, ...(clip ? { clip: one(clip).id } : {}), ...(moves ? { moves: moves.length ? moves : null } : {}), ...(under !== undefined ? { under: under || null } : {}), ...(hidden !== undefined ? { hidden: hidden || null } : {}) } }];
+    }
+    case "layer_remove": return [{ op: "layerRemove", id: o.layer }];
+    case "layer_order": return [{ op: "layerOrder", id: o.layer, to: o.to - 1 }];
+    case "lock":
+      if (!own && !o.locked) throw new AppError("Only a person can unlock a layer, in the editor.", 403);
+      return [{ op: "lock", layer: o.layer, on: o.locked }];
+    case "volume": return [{ op: "volume", value: o.value, clips: many(o.clips) }];
+    case "sound": return [...(o.level !== undefined ? [{ op: "audio" as const, normalize: o.level }] : []), ...([o.volume, o.fade_in, o.fade_out].some(v => v !== undefined) ? [{ op: "sound" as const, volume: o.volume, fadeIn: o.fade_in, fadeOut: o.fade_out }] : [])];
+    case "music": {
+      if (!o.file) return [{ op: "music", music: null }];
+      const file = media.find(m => m.role === "music" && m.name === o.file) ?? (() => { throw new AppError(`There is no uploaded sound called "${o.file}"`, 422); })();
+      if (o.from && o.from >= file.probe.duration) throw new AppError(`"${o.file}" is only ${file.probe.duration} s long`, 422);
+      return [{ op: "music", music: { mediaId: file.id, volume: o.volume, ...(o.from ? { from: o.from } : {}), ...(o.fade_in ? { fadeIn: o.fade_in } : {}), ...(o.fade_out ? { fadeOut: o.fade_out } : {}), under: o.under } }];
+    }
     case "transition": return [{ op: "transition", type: o.type, clips: many(o.clips) }];
     case "speed": return [{ op: "speed", value: o.value, clips: many(o.clips) }];
     case "color": return [{ op: "color", preset: o.preset }];
@@ -127,10 +158,10 @@ export async function applyTimeline(who: Principal, projectId: string, base: num
       return { version: plan.version, changes };
     }
 
-    const sources = sourcesOf(db, projectId, head), assets = db.editMedia.filter(m => m.projectId === projectId && m.role === "broll");
+    const sources = sourcesOf(db, projectId, head), files = db.editMedia.filter(m => m.projectId === projectId), assets = files.filter(m => m.role === "broll"), own = by.source === "person";
     let body = planBody(current);
     const changes: string[] = [];
-    if (body.stage !== "edit" && ops.some(o => o.op === "graphic" || o.op === "end_card" || o.op === "captions")) {
+    if (body.stage !== "edit" && ops.some(o => ["graphic", "end_card", "captions", "graphic_style", "layer_add"].includes(o.op))) {
       if (by.source === "person") throw new AppError("Approve the rough cut first. Captions and graphics are added to the approved cut.", 409);
       // The first approval is about the web workflow. Asking for graphics here opens the rough cut as an edit, unapproved.
       body = { ...body, stage: "edit", clips: body.clips.map(c => ({ ...c, scene: c.scene ?? { template: "talk", layout: "full", reason: "The speaker" } })) };
@@ -139,15 +170,16 @@ export async function applyTimeline(who: Principal, projectId: string, base: num
     for (const [i, o] of ops.entries()) {
       try {
         if (o.op === "end_card") {
+          if (body.locks?.includes("graphics")) throw new AppError('The layer "graphics" is locked. Unlock it first.', 422);
           const last = body.clips.at(-1)!, said = sources.flatMap(s => s.analysis.transcript.segments.map(t => t.text)).join(" ");
           if (!o.title) { body = { ...body, clips: body.clips.map(c => ({ ...c, tail: undefined })) }; delete body.cta; changes.push("End card removed"); }
           else {
-            for (const t of [o.title, o.subtitle ?? ""]) if (grounded(t, `${said} ${project.brand ?? ""}`) === null) throw new AppError(`"${t}" states a figure or a claim that is not said in the footage`, 422);
+            for (const t of [o.title, o.subtitle ?? ""]) if (grounded(t, `${said} ${project.brand ?? ""} ${own ? t : ""}`) === null) throw new AppError(`"${t}" states a figure or a claim that is not said in the footage`, 422);
             body = { ...body, cta: { title: o.title, ...(o.subtitle ? { subtitle: o.subtitle } : {}) }, clips: body.clips.map(c => c === last ? { ...c, tail: c.tail ?? 2.4 } : c) };
             changes.push(`End card: "${o.title}"`);
           }
         } else {
-          const done = applyOps(body, translate(o, body, sources, assets, project), sources, `${project.context ?? ""} ${project.instructions ?? ""}`, assets, project);
+          const done = applyOps(body, translate(o, body, sources, files, project, own), sources, `${project.context ?? ""} ${project.instructions ?? ""}`, assets, project);
           // The rules drop a zoom where the speaker shares the screen. Here it was asked for, so it stays until it is taken away.
           body = o.op === "graphic" ? { ...done.body, clips: done.body.clips.map((c, n) => ({ ...c, zoom: body.clips[n].zoom })) } : done.body;
           changes.push(...done.changes);

@@ -1,5 +1,5 @@
 /** Executes a validated plan. Sources are only read; every argument is passed as a list, never through a shell. */
-import { soundtrack } from "./soundtrack.ts";
+import { mixed, needsMix, soundtrack } from "./soundtrack.ts";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -7,13 +7,13 @@ import { config } from "../env.ts";
 import { ffmpegPath, inspect, run } from "../render/probe.ts";
 import { dataDir } from "../store.ts";
 import { renderCaptions, type Art } from "./captions.ts";
-import { PANEL, renderScenes, type Segment } from "./compose.ts";
+import { drawn, PANEL, renderScenes, type Segment } from "./compose.ts";
 import { IMAGE_GUARD, INPUT_GUARD, sha256 } from "./media.ts";
 import { planBody, validatePlan } from "./plan.ts";
 import { SIZES } from "./timeline.ts";
 import type { Clip, EditMedia, EditPlan } from "./types.ts";
 
-import { FPS, frameCount, planDuration } from "./timeline.ts";
+import { FPS, frameCount, overlaysFor, place, planDuration, type Overlay } from "./timeline.ts";
 export { frameCount, planDuration };
 export const projectDir = (projectId: string) => path.join(dataDir(), "edits", path.basename(projectId));
 export const mediaPath = (m: EditMedia) => path.join(projectDir(m.projectId), m.role, path.basename(m.file));
@@ -57,7 +57,7 @@ export function zoomFilter(c: Clip, W: number, H: number, seconds: number): stri
 export function clipFilter(c: Clip, size: { width: number; height: number }, fadeOut: number, color: keyof typeof COLORS = "none"): { video: string; audio: string } {
   const { width: W } = size, seconds = frameCount(c) / FPS, speed = c.speed ?? 1, spoken = (c.end - c.start) / speed;
   // Under a panel the speaker gets the lower part of the frame.
-  const split = c.scene?.layout === "split", panel = split ? Math.round((size.height * PANEL) / 2) * 2 : 0;
+  const split = drawn(c)?.layout === "split", panel = split ? Math.round((size.height * PANEL) / 2) * 2 : 0;
   const H = size.height - panel;
   const start = `[0:v]${speed === 1 ? "" : `setpts=(PTS-STARTPTS)/${speed},`}fps=${FPS}:start_time=0,setsar=1`;
   let video = c.framing === "crop"
@@ -157,10 +157,10 @@ async function renderClip(c: Clip, m: EditMedia, size: Size, fadeOut: number, pl
 }
 
 /** Everything that changes how a clip looks or sounds. A clip with the same key is not rendered again. */
-export function clipKey(c: Clip, source: EditMedia, size: Size, fadeOut: number, plan: EditPlan, broll?: EditMedia, assets: EditMedia[] = []) {
-  const { id: _id, transition, ...rest } = c;
+export function clipKey(c: Clip, source: EditMedia, size: Size, fadeOut: number, plan: EditPlan, broll?: EditMedia, assets: EditMedia[] = [], overlays: Overlay[] = []) {
+  const { id: _id, transition, volume: _volume, ...rest } = c; // the sound is mixed apart from the pictures
   const clip = plan.captions.enabled ? rest : { ...rest, captions: [] }; // words that are not drawn do not change the picture
-  return createHash("sha1").update(JSON.stringify([6, plan.stage ?? "", plan.cta ?? "", assets.map(a => a.sha256), source.sha256, clip, transition.type === "fade" ? transition.duration : 0, fadeOut, size, plan.color ?? "none", plan.captions, plan.brand ?? "", broll?.sha256 ?? ""])).digest("hex");
+  return createHash("sha1").update(JSON.stringify([7, plan.stage ?? "", plan.cta ?? "", assets.map(a => a.sha256), source.sha256, clip, transition.type === "fade" ? transition.duration : 0, fadeOut, size, plan.color ?? "none", plan.captions, plan.brand ?? "", broll?.sha256 ?? "", ...(overlays.length ? [overlays] : [])])).digest("hex");
 }
 
 const CACHE_BYTES = 2 * 1024 ** 3;
@@ -242,11 +242,13 @@ export async function renderPlan(plan: EditPlan, media: EditMedia[], jobId: stri
     const cache = path.join(dir, "cache");
     mkdirSync(cache, { recursive: true });
     const assets = new Map(media.filter(m => m.role === "broll" && m.projectId === plan.projectId).map(m => [m.id, m]));
+    const layers = plan.stage === "edit" ? overlaysFor(place(plan.clips), plan.elements) : [];
     const jobsFor = plan.clips.map((c, i) => {
       const following = plan.clips[i + 1]?.transition, fadeOut = following?.type === "fade" ? following.duration : 0;
       const broll = c.broll ? assets.get(c.broll.mediaId) : undefined;
-      const used = (c.scene?.assets ?? []).map(id => assets.get(id)).filter((a): a is EditMedia => !!a);
-      return { c, fadeOut, broll, used, file: path.join(cache, `${clipKey(c, sources.get(c.mediaId)!, size, fadeOut, plan, broll, used)}.mov`) };
+      const known = (ids: (string | undefined)[]): EditMedia[] => ids.flatMap(x => { const a = assets.get(x ?? ""); return a ? [a] : []; });
+      const overlays = layers[i] ?? [], used = known(drawn(c)?.assets ?? []), pictures = known(overlays.map(o => o.element.asset));
+      return { c, fadeOut, broll, used, overlays, pictures, file: path.join(cache, `${clipKey(c, sources.get(c.mediaId)!, size, fadeOut, plan, broll, [...used, ...pictures], overlays)}.mov`) };
     });
     const missing = jobsFor.filter(j => !existsSync(j.file));
     for (const j of missing) if (j.broll && (!existsSync(mediaPath(j.broll)) || (await sha256(mediaPath(j.broll))) !== j.broll.sha256)) throw new Error(`The B-roll file ${j.broll.name} is missing or has changed.`);
@@ -257,8 +259,8 @@ export async function renderPlan(plan: EditPlan, media: EditMedia[], jobId: stri
       await progress(`Preparing ${missing.length} changed scene(s) of ${plan.clips.length}`);
       const segments: Segment[] = [];
       // A clip with nothing drawn on it needs no graphics pass.
-      for (const [i, j] of missing.filter(j => plan.brand || (plan.captions.enabled && j.c.captions.length) || (j.c.scene && j.c.scene.template !== "talk") || (j.c.tail && plan.cta)).entries()) {
-        for (const a of j.used) if (!existsSync(mediaPath(a)) || (await sha256(mediaPath(a))) !== a.sha256) throw new Error(`The picture ${a.name} is missing or has changed.`);
+      for (const [i, j] of missing.filter(j => plan.brand || j.overlays.length || (plan.captions.enabled && j.c.captions.length) || (j.c.scene && j.c.scene.template !== "talk") || (j.c.tail && plan.cta)).entries()) {
+        for (const a of [...j.used, ...j.pictures]) if (!existsSync(mediaPath(a)) || (await sha256(mediaPath(a))) !== a.sha256) throw new Error(`The picture ${a.name} is missing or has changed.`);
         let still: string | undefined;
         if (j.c.scene?.template === "previous") {
           still = path.join(work, `still${i}.jpg`);
@@ -266,7 +268,7 @@ export async function renderPlan(plan: EditPlan, media: EditMedia[], jobId: stri
         }
         const out = path.join(work, `scene${i}`);
         scenes.set(j.file, out);
-        segments.push({ clip: j.c, plan, assets: j.used.map(mediaPath), still, out });
+        segments.push({ clip: j.c, plan, assets: j.used.map(mediaPath), still, out, overlays: j.overlays, pictures: Object.fromEntries(j.pictures.map(a => [a.id, { src: mediaPath(a), width: a.probe.width, height: a.probe.height }])) });
       }
       await renderScenes(segments, size, work);
     }
@@ -277,8 +279,8 @@ export async function renderPlan(plan: EditPlan, media: EditMedia[], jobId: stri
       if (c.callout) wanted.set(key({ kind: "callout", text: c.callout.text }), { kind: "callout", text: c.callout.text });
       if (plan.brand) wanted.set(key({ kind: "brand", text: plan.brand }), { kind: "brand", text: plan.brand });
     }
-    const drawn = await renderCaptions([...wanted.values()], size, plan.captions, work);
-    const images = new Map([...wanted.keys()].map((k, i) => [k, drawn[i]]));
+    const lines = await renderCaptions([...wanted.values()], size, plan.captions, work);
+    const images = new Map([...wanted.keys()].map((k, i) => [k, lines[i]]));
     const blank = path.join(work, "blank.png");
     await ffmpeg(["-f", "lavfi", "-i", `color=c=black@0.0:s=${size.width}x${size.height},format=rgba`, "-frames:v", "1", blank]);
     for (const [i, j] of jobsFor.entries()) {
@@ -292,7 +294,10 @@ export async function renderPlan(plan: EditPlan, media: EditMedia[], jobId: stri
     await progress(profile === "export" ? "Joining and encoding the final video" : "Joining and encoding the preview");
     const tmp = path.join(work, "output.mp4");
     const voice = await soundtrack(plan.clips, id => { const m = sources.get(id)!; return { file: mediaPath(m), hasAudio: !!m.probe.hasAudio }; }, work);
-    const sound = plan.audio.normalize ? ["-i", await levelled(voice, plan.clips, work)] : voice;
+    const level = plan.audio.normalize ? ["-i", await levelled(voice, plan.clips, work)] : voice;
+    const music = plan.audio.music && media.find(m => m.id === plan.audio.music!.mediaId && m.projectId === plan.projectId);
+    if (music && (!existsSync(mediaPath(music)) || (await sha256(mediaPath(music))) !== music.sha256)) throw new Error(`The sound ${music.name} is missing or has changed.`);
+    const sound = needsMix(plan) ? await mixed(level, plan, music ? mediaPath(music) : undefined, work) : level;
     await ffmpeg([...parts.flatMap(p => ["-i", p]), ...sound, "-filter_complex", joinFilter(plan.clips, "video"), "-map", "[vout]", "-map", `${parts.length}:a`,
       ...pre(), "-preset", profile === "export" ? "medium" : "veryfast", "-crf", profile === "export" ? "18" : "27", "-g", String(FPS),
       "-c:a", "aac", "-b:a", profile === "export" ? "192k" : "128k", "-movflags", "+faststart", tmp]);

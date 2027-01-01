@@ -65,14 +65,18 @@ export function timelineView(db: Database, projectId: string, version = latestVe
     return {
       id: c.id, from: r2(from), to: r2(at), footage: { ...(plan.sources.length > 1 ? { media: c.mediaId } : {}), start: c.start, end: c.end },
       words: c.captions.map(q => q.text).join(" "),
+      // [line, start, end, text]: for caption_edit
+      ...(plan.captions.enabled ? { caption_lines: c.captions.map((q, n) => [n + 1, q.start, q.end, q.text]) } : {}), ...(c.volume !== undefined ? { volume: c.volume } : {}),
       ...(c.keyframes ? { zoom_keyframes: c.keyframes } : c.zoom !== "none" ? { zoom: c.zoom } : {}), ...(c.speed ? { speed: c.speed } : {}), ...(c.framing === "fit" ? { framing: "fit" } : {}),
       ...(c.transition.type !== "cut" ? { transition: c.transition.type } : {}),
-      ...(s && s.template !== "talk" ? { graphic: { template: s.template, layout: s.layout, title: s.title, items: s.items, value: s.value, pictures: s.assets?.map(a => media.get(a)) } } : {}),
+      ...(s && s.template !== "talk" ? { graphic: { template: s.template, layout: s.layout, title: s.title, items: s.items, value: s.value, hidden: s.hidden, dx: s.dx, dy: s.dy, scale: s.scale, opacity: s.opacity, pictures: s.assets?.map(a => media.get(a)) } } : {}),
     };
   });
   return {
     project_id: projectId, version, ...(version !== head ? { newest_version: head } : {}), seconds: r2(planDuration(plan.clips)), stage: plan.stage,
-    captions: { on: plan.captions.enabled, position: plan.captions.position, size: plan.captions.size }, color: plan.color ?? "none", brand: plan.brand, end_card: plan.clips.at(-1)?.tail ? plan.cta : undefined,
+    captions: (({ enabled: on, ...look }) => ({ on, ...look }))(plan.captions), color: plan.color ?? "none", brand: plan.brand, end_card: plan.clips.at(-1)?.tail ? plan.cta : undefined,
+    ...(plan.elements ? { layers: plan.elements.map(({ asset, ...e }) => ({ ...e, ...(asset ? { picture: media.get(asset) } : {}) })) } : {}), ...(plan.locks ? { locked: plan.locks } : {}),
+    sound: { level: !!plan.audio.normalize, volume: plan.audio.volume ?? 1, fade_in: plan.audio.fadeIn ?? 0, fade_out: plan.audio.fadeOut ?? 0, ...(plan.audio.music ? { music: { ...plan.audio.music, mediaId: undefined, file: media.get(plan.audio.music.mediaId) } } : {}) },
     clips, removed: plan.removed.map(x => `${r2(x.start)}-${r2(x.end)} ${x.reason}`), can_undo: !!can.undo, can_redo: !!can.redo,
     preview: preview ? { version: preview.planVersion, up_to_date: preview.planVersion === version } : "none yet",
   };
@@ -112,7 +116,7 @@ const run: Record<ToolName, (a: Args, who: Principal, agent: string) => Promise<
         pauses: (x.pauses ?? []).filter(([s, e]) => e - s >= 0.25).map(([s, e]) => [r2(s), r2(e)]), scene_changes: x.scenes.map(r2),
         face: x.subject ? { x: r2(x.subject.cx), y: r2(x.subject.cy), size: r2(x.subject.size) } : x.subjectNote ?? "not looked for",
       })),
-      pictures: db.editMedia.filter(m => m.projectId === p.id && m.role === "broll").map(m => m.name),
+      pictures: db.editMedia.filter(m => m.projectId === p.id && m.role === "broll").map(m => m.name), sounds: db.editMedia.filter(m => m.projectId === p.id && m.role === "music").map(m => ({ name: m.name, seconds: m.probe.duration })),
       reference_style: mergeStyle(db.editReferences.filter(r => r.projectId === p.id)), graphics: GRAPHICS,
       limits: "No visual model has looked at the picture. Known are only the words, the pauses, scene changes and where a face is.",
     };

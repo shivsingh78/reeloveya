@@ -6,8 +6,9 @@ import { AppError } from "../store.ts";
 import { calloutsFor } from "./context.ts";
 import { cropFor, cuesFor, planDuration } from "./timeline.ts";
 import { fitTarget, sentences, type Segment, type Source } from "./select.ts";
+import { FLOATING } from "./scene-markup.ts";
 import { inRoman, linesFor, LONGEST, readable, recaption, timedWords } from "./written.ts";
-import type { Clip, ColorPreset, Cue, EditMedia, PlanBody, RemovalReason, SceneSpec } from "./types.ts";
+import type { CaptionStyle, Clip, ColorPreset, Cue, EditMedia, Element, Music, PlanBody, RemovalReason, SceneSpec } from "./types.ts";
 
 export type Op =
   | { op: "removeClips"; clips: string[] }
@@ -18,9 +19,20 @@ export type Op =
   | { op: "keyframes"; clip: string; points: NonNullable<Clip["keyframes"]> }
   | { op: "move"; clip: string; to: number }
   | { op: "restore"; reason: "silence" | "cuts" }
-  | { op: "captions"; enabled?: boolean; position?: "top" | "middle" | "bottom"; size?: "medium" | "large"; animation?: "none" | "rise" | "word" }
+  | { op: "captions"; enabled?: boolean; position?: "top" | "middle" | "bottom"; size?: "medium" | "large"; animation?: "none" | "rise" | "word" } & { [K in keyof CaptionStyle]?: CaptionStyle[K] | null }
   | { op: "captionText"; from: string; to: string }
   | { op: "tidyCaptions" }
+  | { op: "captionEdit"; clip: string; line: number; text?: string; start?: number; end?: number }
+  | { op: "captionAdd"; clip: string; text: string; start: number; end: number }
+  | { op: "sceneStyle"; clip: string; hidden?: boolean; dx?: number; dy?: number; scale?: number; opacity?: number }
+  | { op: "layerAdd"; layer: Omit<Element, "id"> }
+  | { op: "layerEdit"; id: string; set: { [K in keyof Omit<Element, "id" | "kind">]?: Element[K] | null | false } }
+  | { op: "layerRemove"; id: string }
+  | { op: "layerOrder"; id: string; to: number }
+  | { op: "lock"; layer: string; on: boolean }
+  | { op: "volume"; value: number; clips?: string[] }
+  | { op: "sound"; volume?: number; fadeIn?: number; fadeOut?: number }
+  | { op: "music"; music: Music | null }
   | { op: "transition"; type: "cut" | "fade" | "crossfade"; clips?: string[] }
   | { op: "zoom"; value: "none" | "punch" | "slow"; clips?: string[] }
   | { op: "speed"; value: number; clips?: string[] }
@@ -41,6 +53,17 @@ export type Op =
   | { op: "transitionAt"; type: "cut" | "fade"; time: number };
 
 const round = (n: number) => Math.round(n * 1000) / 1000;
+/** Which layer an operation changes. A locked layer refuses it, whoever asks. */
+const LAYER: Partial<Record<Op["op"], string>> = {
+  ...Object.fromEntries(["removeClips", "trimClip", "cutRange", "cutSource", "split", "keyframes", "move", "restore", "transition", "transitionAt", "zoom", "speed", "color", "framing", "targetDuration", "broll"].map(o => [o, "video"])),
+  ...Object.fromEntries(["captions", "captionText", "captionEdit", "captionAdd", "tidyCaptions", "lines"].map(o => [o, "captions"])),
+  ...Object.fromEntries(["visual", "scene", "layout", "hook", "cta", "sceneStyle", "callouts"].map(o => [o, "graphics"])),
+  brand: "brand", audio: "audio", volume: "audio", sound: "audio", music: "music",
+};
+export const lockedLayer = (body: Pick<PlanBody, "locks">, o: Op): string | undefined => {
+  const layer = "id" in o ? o.id : LAYER[o.op];
+  return layer && body.locks?.includes(layer) ? layer : undefined;
+};
 const numbers = (s: string) => (s.match(/\d+/g) ?? []).map(n => `c${n}`);
 const seconds = (s: string) => (s.includes(":") ? Number(s.split(":")[0]) * 60 + Number(s.split(":")[1]) : Number(s));
 const T = "(\\d+:\\d{2}|\\d+(?:\\.\\d+)?)";
@@ -165,6 +188,8 @@ export function applyOps(input: PlanBody, ops: Op[], sources: Source[], about = 
   const forget = (c: Clip, reason: RemovalReason = "feedback") => body.removed.push({ mediaId: c.mediaId, start: c.start, end: c.end, reason });
 
   for (const o of ops) {
+    const shut = lockedLayer(body, o);
+    if (shut) fail(`The layer "${shut}" is locked. Unlock it first.`);
     if (o.op === "removeClips") {
       const gone = new Set(pick(o.clips));
       if (gone.size >= body.clips.length) fail("That would remove every clip.");
@@ -245,12 +270,13 @@ export function applyOps(input: PlanBody, ops: Op[], sources: Source[], about = 
       changes.push(o.reason === "silence" ? "Restored the pauses" : "Restored removed footage");
     } else if (o.op === "captions") {
       const { op: _op, ...set } = o;
+      if (set.position) { delete body.captions.x; delete body.captions.y; } // a named place replaces one set by hand
       if (set.enabled || set.position || set.size) {
         if (!sources.some(s => s.analysis.transcript.segments.length)) fail("Captions are not possible: there is no reliable transcript for this footage.");
         if (set.enabled && !body.clips.some(c => c.captions.length)) body.clips.forEach(c => { const { analysis, written = [] } = by.get(c.mediaId)!; c.captions = linesFor(analysis, written, c.start, c.end, roman); });
       }
-      Object.assign(body.captions, set);
-      changes.push(`Captions: ${Object.entries(set).map(([k, v]) => (k === "enabled" ? (v ? "on" : "off") : `${k} ${v}`)).join(", ")}`);
+      for (const [k, v] of Object.entries(set)) if (v === null) delete (body.captions as any)[k]; else (body.captions as any)[k] = v;
+      changes.push(`Captions: ${Object.entries(set).map(([k, v]) => (k === "enabled" ? (v ? "on" : "off") : `${k} ${v ?? "standard"}`)).join(", ")}`);
     } else if (o.op === "captionText") {
       const wanted = o.from.toLowerCase();
       let hits = 0;
@@ -260,6 +286,63 @@ export function applyOps(input: PlanBody, ops: Op[], sources: Source[], about = 
       }
       if (!hits) fail(`No caption contains "${o.from}".`);
       changes.push(`Caption "${o.from}" changed to "${o.to}"`);
+    } else if (o.op === "captionEdit" || o.op === "captionAdd") {
+      const [c] = pick([o.clip]), n = o.op === "captionEdit" ? o.line - 1 : -1, q = c.captions[n], name = `clip ${c.id.slice(1)}`;
+      if (o.op === "captionEdit" && !q) fail(`There is no caption line ${o.line} in ${name}.`);
+      const text = o.text?.trim().replace(/\s+/g, " ");
+      if (q && text === "") { c.captions.splice(n, 1); changes.push(`Caption "${q.text}" removed`); continue; }
+      const start = round(o.start ?? q.start), end = round(o.end ?? q.end);
+      if (end - start < 0.2) fail("A caption cannot be shorter than 0.2 s.");
+      if (start < c.start - 0.001 || end > c.end + 0.001) fail(`A caption of ${name} must lie between ${c.start} and ${c.end} s of the footage.`);
+      const other = c.captions.find(x => x !== q && x.start < end - 0.001 && x.end > start + 0.001);
+      if (other) fail(`That would overlap the caption "${other.text}" (${other.start} to ${other.end} s).`);
+      const line: Cue = q ?? { start, end, text: text! }, was = line.text, moved = start !== line.start || end !== line.end;
+      if (text) line.text = text;
+      if (moved) { delete line.words; line.start = start; line.end = end; }
+      reword(line);
+      if (!q) c.captions.push(line);
+      c.captions.sort((a, b) => a.start - b.start);
+      changes.push(!q ? `Caption "${line.text}" added` : text && text !== was ? `Caption "${was}" changed to "${text}"${moved ? " and timed" : ""}` : `Caption "${line.text}" timed ${start}–${end} s`);
+    } else if (o.op === "sceneStyle") {
+      composed();
+      const [c] = pick([o.clip]), s = c.scene, { op: _op, clip: _clip, hidden, ...move } = o;
+      if (!s || s.template === "talk") return fail(`Clip ${c.id.slice(1)} has no graphic.`);
+      if (Object.values(move).some(v => v !== undefined) && !FLOATING.includes(s.template)) fail(`The ${s.template} graphic fills its own panel and cannot be moved.`);
+      if (hidden === true) s.hidden = true; else if (hidden === false) delete s.hidden;
+      for (const k of ["dx", "dy", "scale", "opacity"] as const) { const v = move[k]; if (v === undefined) continue; if (v === (k === "dx" || k === "dy" ? 0 : 1)) delete s[k]; else s[k] = round(v); }
+      changes.push(hidden === undefined ? `Graphic on clip ${c.id.slice(1)} placed` : `Graphic on clip ${c.id.slice(1)} ${hidden ? "hidden" : "shown"}`);
+    } else if (o.op === "layerAdd") {
+      composed();
+      pick([o.layer.clip]);
+      const id = `e${Math.max(0, ...(body.elements ?? []).map(e => Number(e.id.slice(1)))) + 1}`;
+      body.elements = [...(body.elements ?? []), { ...o.layer, id }];
+      changes.push(o.layer.kind === "text" ? `Title "${o.layer.text}" added` : "Picture added");
+    } else if (o.op === "layerEdit" || o.op === "layerRemove" || o.op === "layerOrder") {
+      const list = body.elements ?? [], e = list.find(x => x.id === o.id) ?? fail(`There is no layer ${o.id}.`), name = e.kind === "text" ? `Title "${e.text}"` : "Picture";
+      if (o.op === "layerRemove") { body.elements = list.filter(x => x !== e); body.locks = body.locks?.filter(l => l !== o.id); changes.push(`${name} removed`); }
+      else if (o.op === "layerOrder") { const rest = list.filter(x => x !== e); rest.splice(Math.max(0, Math.min(rest.length, o.to)), 0, e); body.elements = rest; changes.push(`${name} moved to layer position ${rest.indexOf(e) + 1}`); }
+      else {
+        if (o.set.clip) pick([o.set.clip]);
+        // false and null both mean: as if it had never been set.
+        for (const [k, v] of Object.entries(o.set)) if (v === null || v === false) delete (e as any)[k]; else if (v !== undefined) (e as any)[k] = v;
+        changes.push(`${name}: ${Object.keys(o.set).join(", ")} changed`);
+      }
+      if (!body.elements?.length) delete body.elements;
+    } else if (o.op === "lock") {
+      const now = new Set(body.locks);
+      if (/^e/.test(o.layer) && !body.elements?.some(e => e.id === o.layer)) fail(`There is no layer ${o.layer}.`);
+      if (o.on) now.add(o.layer); else now.delete(o.layer);
+      if (now.size) body.locks = [...now].sort(); else delete body.locks;
+      changes.push(`Layer "${o.layer}" ${o.on ? "locked" : "unlocked"}`);
+    } else if (o.op === "volume") {
+      for (const c of pick(o.clips)) if (o.value === 1) delete c.volume; else c.volume = o.value;
+      changes.push(`Volume ${Math.round(o.value * 100)}%${which(o.clips)}`);
+    } else if (o.op === "sound") {
+      for (const [k, off] of [["volume", 1], ["fadeIn", 0], ["fadeOut", 0]] as const) { const v = o[k]; if (v === undefined) continue; if (v === off) delete body.audio[k]; else body.audio[k] = v; }
+      changes.push(`Sound: ${(["volume", "fadeIn", "fadeOut"] as const).filter(k => o[k] !== undefined).map(k => `${{ volume: "volume", fadeIn: "fade in", fadeOut: "fade out" }[k]} ${k === "volume" ? `${Math.round(o[k]! * 100)}%` : `${o[k]} s`}`).join(", ")}`);
+    } else if (o.op === "music") {
+      if (o.music) body.audio.music = o.music; else delete body.audio.music;
+      changes.push(o.music ? `Background sound at ${Math.round(o.music.volume * 100)}%, at least ${o.music.under} dB under the voice` : "Background sound removed");
     } else if (o.op === "tidyCaptions") {
       for (const c of body.clips) c.captions = readable(c.captions, c);
       changes.push("Captions that only flashed were joined or held longer");
@@ -394,6 +477,19 @@ export function applyOps(input: PlanBody, ops: Op[], sources: Source[], about = 
     }
   }
   settle(body, input);
+  if (body.elements) {
+    // A free layer hangs on a moment of the footage. When the clips around it change, it follows that moment.
+    const homes = new Map([...input.clips, ...body.clips].map(c => [c.id, c.mediaId]));
+    body.elements = body.elements.flatMap(e => {
+      const own = body.clips.find(c => c.id === e.clip), here = own && e.at >= own.start && e.at < own.end;
+      const home = here ? own : body.clips.find(c => c.mediaId === homes.get(e.clip) && e.at >= c.start && e.at < c.end) ?? own;
+      if (!home) { changes.push(`${e.kind === "text" ? `Title "${e.text}"` : "A picture"} went with the clip it belonged to`); return []; }
+      return [{ ...e, clip: home.id, at: round(Math.min(home.end - 0.1, Math.max(home.start, e.at))) }];
+    });
+    const left = new Set(body.elements.map(e => e.id));
+    if (body.locks) { body.locks = body.locks.filter(l => !/^e/.test(l) || left.has(l)); if (!body.locks.length) delete body.locks; }
+    if (!body.elements.length) delete body.elements;
+  }
   return { body, changes };
 }
 

@@ -7,13 +7,14 @@ import type { Principal } from "../auth.ts";
 import { config } from "../env.ts";
 import { AppError, log, newId, now, repo } from "../store.ts";
 import type { Database } from "../types.ts";
-import { probeImage, probeMedia, sha256 } from "./media.ts";
+import { probeImage, probeMedia, probeSound, sha256 } from "./media.ts";
 import { mediaPath, projectDir } from "./render.ts";
 import { fromDescription, fromObservation, normalizeUrl } from "./references.ts";
 import { transcriptionProblem } from "./transcribe.ts";
-import type { Aspect, EditMedia, EditProject, EditReference } from "./types.ts";
+import type { Aspect, EditMedia, EditPlan, EditProject, EditReference, PlanSummary } from "./types.ts";
 
 const EXT = [".mp4", ".mov", ".webm"], IMAGES = [".png", ".jpg", ".jpeg"];
+const SOUND_TYPES: Record<string, string> = { ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".wav": "audio/wav", ".ogg": "audio/ogg", ".flac": "audio/flac" }, SOUNDS = Object.keys(SOUND_TYPES);
 
 /** 404 rather than 403, so project ids of other users cannot be probed. */
 export function owned(db: Database, who: Principal, projectId: string): EditProject {
@@ -60,6 +61,9 @@ export async function listProjects(who: Principal) {
   return (await repo.read()).editProjects.filter(p => p.ownerId === who.id);
 }
 
+/** What the history list needs to know about a version. */
+export const summary = ({ id, version, createdAt, planner, parentVersion, changes, stage, restores, redo }: EditPlan): PlanSummary => ({ id, version, createdAt, planner, parentVersion, changes, stage, restores, redo });
+
 export async function projectDetail(who: Principal, projectId: string) {
   const db = await repo.read();
   const project = owned(db, who, projectId);
@@ -70,7 +74,8 @@ export async function projectDetail(who: Principal, projectId: string) {
     media: mine(db.editMedia).map(({ file: _f, ...m }) => m),
     analyses: mine(db.editAnalyses).map(a => ({ ...a, frames: a.frames.map(f => ({ t: f.t })) })),
     references: mine(db.editReferences),
-    plans: mine(db.editPlans).sort((a, b) => b.version - a.version),
+    // The newest version whole; earlier ones by name only. Their contents are asked for when they are looked at.
+    plans: mine(db.editPlans).sort((a, b) => b.version - a.version).map((p, i) => i ? summary(p) : p),
     jobs: mine(db.editJobs).slice().reverse(),
     observations: db.insights.slice(0, 30).map(i => ({ id: i.id, topic: i.topic, analysed: !!i.analysis })),
     capabilities: {
@@ -85,12 +90,12 @@ export async function projectDetail(who: Principal, projectId: string) {
 export async function addMedia(who: Principal, projectId: string, input: { name: string; role: string; rights: boolean }, body: ReadableStream<Uint8Array> | null) {
   const c = config().edit;
   owned(await repo.read(), who, projectId);
-  if (input.role !== "raw" && input.role !== "reference" && input.role !== "broll") throw new AppError("Unknown upload type");
+  if (input.role !== "raw" && input.role !== "reference" && input.role !== "broll" && input.role !== "music") throw new AppError("Unknown upload type");
   if (!input.rights) throw new AppError("Confirm you have the right to use this video");
   const name = path.basename(input.name || "").replace(/[^\p{L}\p{N} ._()-]/gu, "_").slice(-80);
   const ext = path.extname(name).toLowerCase();
-  const image = input.role === "broll" && IMAGES.includes(ext);
-  if (!image && !EXT.includes(ext)) throw new AppError(`Allowed file types: ${[...EXT, ...(input.role === "broll" ? IMAGES : [])].join(", ")}`);
+  const image = input.role === "broll" && IMAGES.includes(ext), sound = input.role === "music", allowed = sound ? SOUNDS : EXT;
+  if (!image && !allowed.includes(ext)) throw new AppError(`Allowed file types: ${[...allowed, ...(input.role === "broll" ? IMAGES : [])].join(", ")}`);
   if (!body) throw new AppError("The upload was empty");
 
   const role = input.role, id = newId(), dir = path.join(projectDir(projectId), role);
@@ -106,8 +111,8 @@ export async function addMedia(who: Principal, projectId: string, input: { name:
     });
     await pipeline(Readable.fromWeb(body as any), limit, createWriteStream(tmp, { flags: "wx" }));
     if (!size) throw new AppError("The upload was empty");
-    const probe = image ? await probeImage(tmp) : await probeMedia(tmp);
-    if (probe.duration > c.maxDurationSec) throw new AppError(`Video must be ${c.maxDurationSec} seconds or shorter`, 413);
+    const probe = image ? await probeImage(tmp) : sound ? await probeSound(tmp) : await probeMedia(tmp);
+    if (!sound && probe.duration > c.maxDurationSec) throw new AppError(`Video must be ${c.maxDurationSec} seconds or shorter`, 413);
     const hash = await sha256(tmp);
     renameSync(tmp, final);
     chmodSync(final, 0o444); // originals are never rewritten
@@ -187,7 +192,7 @@ export async function mediaFile(who: Principal, projectId: string, mediaId: stri
   owned(db, who, projectId);
   const m = db.editMedia.find(x => x.id === mediaId && x.projectId === projectId);
   if (!m) throw new AppError("File not found", 404);
-  if (frame === undefined) return { file: mediaPath(m), type: m.file.endsWith(".png") ? "image/png" : /\.jpe?g$/.test(m.file) ? "image/jpeg" : m.file.endsWith(".webm") ? "video/webm" : m.file.endsWith(".mov") ? "video/quicktime" : "video/mp4" };
+  if (frame === undefined) return { file: mediaPath(m), type: m.file.endsWith(".png") ? "image/png" : /\.jpe?g$/.test(m.file) ? "image/jpeg" : m.role === "music" ? SOUND_TYPES[path.extname(m.file)] ?? "application/octet-stream" : m.file.endsWith(".webm") ? "video/webm" : m.file.endsWith(".mov") ? "video/quicktime" : "video/mp4" };
   const f = db.editAnalyses.find(a => a.mediaId === mediaId && a.projectId === projectId)?.frames[frame];
   if (!f) throw new AppError("Frame not found", 404);
   return { file: path.join(projectDir(projectId), "frames", path.basename(f.file)), type: "image/jpeg" };

@@ -104,8 +104,12 @@ try {
   await btn("Apply changes").click();
   check(await versionReady(2), "first revision rendered");
   await page.getByRole("button", { name: /^Clip 1 / }).click();
-  await btn("Zoom in").or(btn("No zoom")).click();
-  check(await versionReady(3), "a timeline change makes a third version");
+  const zoom = page.getByLabel("Zoom", { exact: true });
+  await zoom.selectOption(await zoom.inputValue() === "none" ? "punch" : "none");
+  check(await until(async () => (await detail()).plans[0].version === 3), "a timeline change makes a third version");
+  check((await detail()).jobs.every(j => j.planVersion !== 3), "nothing renders until it is asked for");
+  await btn("Render Preview").click();
+  check(await versionReady(3), "Render Preview renders the changed version");
   await page.getByLabel("Compare with").selectOption("1");
   check(await until(() => page.locator('video[aria-label="Compared preview"]').isVisible()), "two versions side by side");
   await page.screenshot({ path: `${shots}/compare.png` });

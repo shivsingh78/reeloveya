@@ -3,9 +3,9 @@
 import { closeSync, openSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { ffmpegPath, run } from "../render/probe.ts";
-import { INPUT_GUARD } from "./media.ts";
-import { FPS, frameCount } from "./timeline.ts";
-import type { Clip } from "./types.ts";
+import { AUDIO_GUARD, INPUT_GUARD } from "./media.ts";
+import { FPS, frameCount, place } from "./timeline.ts";
+import type { Clip, PlanBody } from "./types.ts";
 
 export const RATE = 48_000;
 const BYTES = 4; // two channels of 16 bits
@@ -96,4 +96,70 @@ export async function soundtrack(clips: Clip[], source: (mediaId: string) => { f
     writeFileSync(out, new Uint8Array(track.buffer, track.byteOffset, track.byteLength));
     return [...RAW, "-i", out];
   } finally { for (const f of files.values()) closeSync(f.fd); }
+}
+
+/** Steps in which the level of voice and background sound is compared. */
+const STEP = RATE / 100;
+const db = (n: number) => 10 ** (n / 20);
+
+/** How loud the background sound may be at each step: as asked between sentences, and at least `under` dB below the
+ *  voice from just before it speaks. Measured from the sound itself, so it also holds where the transcript is wrong. */
+export function duck(voice: Float32Array, music: Float32Array, volume: number, under: number): { gain: Float32Array; speech: Uint8Array; level: number } {
+  const steps = Math.ceil(voice.length / 2 / STEP);
+  const rms = (x: Float32Array) => Float32Array.from({ length: steps }, (_, i) => { let e = 0, n = 0; for (let k = i * STEP * 2; k < Math.min(x.length, (i + 1) * STEP * 2); k++, n++) e += x[k] * x[k]; return Math.sqrt(e / Math.max(1, n)); });
+  const mean = (list: number[]) => Math.sqrt(list.reduce((n, v) => n + v * v, 0) / Math.max(1, list.length));
+  const v = rms(voice), m = rms(music), loud = Float32Array.from(v).sort()[Math.floor(steps * 0.95)] ?? 0, least = Math.max(db(-50), loud * db(-22));
+  const speaks = (i: number) => v[i] > least, spoken = Array.from(v).filter(x => x > least), level = spoken.length > 20 ? mean(spoken) : db(-16);
+  const speech = new Uint8Array(steps);
+  for (let i = 0, last = -1000; i < steps; i++) { if (speaks(i)) { if (i - last < 50) speech.fill(1, last, i); last = i; speech[i] = 1; } }
+  const own = mean(Array.from(m).filter(x => x > db(-60))) || 1, asked = (level / own) * volume, gain = new Float32Array(steps).fill(asked);
+  for (let i = 0; i < steps; i++) if (speech[i]) {
+    let peak = 0;
+    for (let k = Math.max(0, i - 20); k <= Math.min(steps - 1, i + 20); k++) peak = Math.max(peak, m[k]);
+    if (peak) gain[i] = Math.min(asked, (level * db(-under)) / peak);
+  }
+  // Down within about a sixth of a second before the first word, back up over more than half a second.
+  for (let i = steps - 2; i >= 0; i--) gain[i] = Math.min(gain[i], gain[i + 1] * db(1.2));
+  for (let i = 1; i < steps; i++) gain[i] = Math.min(gain[i], gain[i - 1] * db(0.3));
+  return { gain, speech, level };
+}
+
+export const needsMix = (p: Pick<PlanBody, "audio" | "clips">) => !!(p.audio.music || p.audio.fadeIn || p.audio.fadeOut || (p.audio.volume ?? 1) !== 1 || p.clips.some(c => (c.volume ?? 1) !== 1));
+
+/** Volumes, fades and background sound, added to the finished voice. Returns the ffmpeg input for the result. */
+export async function mixed(voice: string[], plan: Pick<PlanBody, "audio" | "clips">, music: string | undefined, work: string): Promise<string[]> {
+  const ffmpeg = (args: string[]) => run(ffmpegPath(), ["-v", "error", "-y", ...args], { timeout: 600_000 });
+  const floats = ["-f", "f32le", "-ar", String(RATE), "-ac", "2"], load = (f: string) => { const b = readFileSync(f); return new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length - (b.length % 8))); };
+  const a = path.join(work, "mix-voice.raw"), m = path.join(work, "mix-music.raw"), o = path.join(work, "mix.raw");
+  await ffmpeg([...voice, ...floats, a]);
+  const out = load(a), total = out.length / 2, { audio } = plan, ramp = 0.012 * RATE;
+  const turns = place(plan.clips).map(p => ({ at: Math.round(p.from * RATE), volume: (p.c.volume ?? 1) * (audio.volume ?? 1) }));
+  for (let i = 0, n = 0, now = turns[0].volume; i < total; i++) {
+    while (n + 1 < turns.length && i >= turns[n + 1].at) n++;
+    now += Math.max(-1 / ramp, Math.min(1 / ramp, turns[n].volume - now));
+    out[i * 2] *= now; out[i * 2 + 1] *= now;
+  }
+  if (audio.music && music) {
+    const k = audio.music, first = Math.round((k.from ?? 0) * RATE);
+    await ffmpeg([...AUDIO_GUARD, "-t", ((k.from ?? 0) + total / RATE + 1).toFixed(3), "-i", music, "-vn", "-map", "0:a:0", ...floats, m]);
+    const source = load(m), length = source.length / 2, laid = new Float32Array(out.length);
+    // A short sound is repeated from its beginning.
+    for (let i = 0; i < total && length; i++) { const at = (i + first < length ? i + first : (i + first) % length) * 2; laid[i * 2] = source[at]; laid[i * 2 + 1] = source[at + 1]; }
+    const { gain } = duck(out, laid, k.volume, k.under), into = (k.fadeIn ?? 0) * RATE, outof = (k.fadeOut ?? 0) * RATE;
+    for (let i = 0; i < total; i++) {
+      const s = i / STEP, j = Math.floor(s), g = gain[j] + ((gain[j + 1] ?? gain[j]) - gain[j]) * (s - j);
+      const fade = Math.min(1, into ? i / into : 1, outof ? (total - i) / outof : 1);
+      out[i * 2] += laid[i * 2] * g * fade; out[i * 2 + 1] += laid[i * 2 + 1] * g * fade;
+    }
+  }
+  const into = (audio.fadeIn ?? 0) * RATE, outof = (audio.fadeOut ?? 0) * RATE;
+  let peak = 0;
+  for (let i = 0; i < total; i++) { const f = Math.min(1, into ? i / into : 1, outof ? (total - i) / outof : 1); for (const k of [i * 2, i * 2 + 1]) { out[k] *= f; peak = Math.max(peak, Math.abs(out[k])); } }
+  writeFileSync(o, new Uint8Array(out.buffer, out.byteOffset, out.byteLength));
+  return [...floats, ...(peak > 0.79 ? ["-i", await limited(o, floats, work, ffmpeg)] : ["-i", o])];
+}
+async function limited(file: string, format: string[], work: string, ffmpeg: (a: string[]) => Promise<unknown>) {
+  const to = path.join(work, "mix-limited.raw");
+  await ffmpeg([...format, "-i", file, "-af", "alimiter=limit=0.79:attack=5:release=60:level=disabled:latency=1", ...format, to]);
+  return to;
 }

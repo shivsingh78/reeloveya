@@ -1,5 +1,5 @@
 /** Pure timeline arithmetic, shared by planning, revision, rendering and the editor page. */
-import type { Aspect, Clip, Cue, EditMedia, MediaAnalysis } from "./types.ts";
+import type { Aspect, Clip, Cue, Element, EditMedia, MediaAnalysis } from "./types.ts";
 
 export const FPS = 30;
 /** The most clips one plan may hold. Going over is an error or a coarser division, never dropped footage. */
@@ -9,6 +9,31 @@ export const SIZES: Record<Aspect, { width: number; height: number }> = { "9:16"
 export const frameCount = (c: Clip) => Math.max(1, Math.round(((c.end - c.start) / (c.speed ?? 1) + (c.tail ?? 0)) * FPS));
 /** Output length: each crossfade overlaps two clips. */
 export const planDuration = (clips: Clip[]) => clips.reduce((n, c) => n + frameCount(c) / FPS - (c.transition.type === "crossfade" ? c.transition.duration : 0), 0);
+
+export interface Placed { c: Clip; i: number; from: number; length: number }
+/** Where each clip sits in the finished video. */
+export function place(clips: Clip[]): Placed[] {
+  let at = 0;
+  return clips.map((c, i) => {
+    if (i && c.transition.type === "crossfade") at -= c.transition.duration;
+    const item = { c, i, from: at, length: frameCount(c) / FPS };
+    at += item.length;
+    return item;
+  });
+}
+/** A free layer as one clip sees it: when it starts and ends, in seconds from the start of that clip. */
+export interface Overlay { element: Element; from: number; to: number }
+/** When a free layer shows in the finished video. It hangs on a moment of a clip, so it moves with what is said there. */
+export function shows(placed: Placed[], e: Element): { from: number; to: number } | undefined {
+  const p = placed.find(x => x.c.id === e.clip);
+  if (!p) return undefined;
+  const from = p.from + Math.max(0, Math.min(p.length - 1 / FPS, (e.at - p.c.start) / (p.c.speed ?? 1)));
+  return { from, to: from + e.seconds };
+}
+export const overlaysFor = (placed: Placed[], elements: Element[] = []): Overlay[][] => {
+  const all = elements.filter(e => !e.hidden).map(element => ({ element, t: shows(placed, element) }));
+  return placed.map(p => all.flatMap(({ element, t }) => t && t.from < p.from + p.length - 0.001 && t.to > p.from + 0.001 ? [{ element, from: round(t.from - p.from), to: round(t.to - p.from) }] : []));
+};
 
 /** Short caption lines timed from word timestamps. */
 export function cuesFor(a: MediaAnalysis, start: number, end: number): Cue[] {

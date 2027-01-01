@@ -2,7 +2,7 @@
  *  measurements and rules: no model sees the picture, so taste and graphic relevance are not judged. */
 import path from "node:path";
 import { ffmpegPath, ffprobePath, run } from "../render/probe.ts";
-import { applyOps, type Op } from "./revise.ts";
+import { applyOps, lockedLayer, type Op } from "./revise.ts";
 import { captionPlace, PANEL } from "./compose.ts";
 import { planDuration } from "./timeline.ts";
 import type { Source } from "./select.ts";
@@ -42,7 +42,7 @@ export async function measurePanels(file: string, plan: PlanBody): Promise<Panel
   for (const c of plan.clips) {
     const from = at;
     at += planDuration([{ ...c, transition: { type: "cut", duration: 0 } }]) - (c.transition.type === "crossfade" ? c.transition.duration : 0);
-    if (c.scene?.layout !== "split" && c.scene?.layout !== "card") continue;
+    if (c.scene?.hidden || (c.scene?.layout !== "split" && c.scene?.layout !== "card")) continue;
     const time = Math.round((from + PANEL_BY) * 100) / 100;
     const { stdout } = await run(ffmpegPath(), ["-v", "error", "-ss", String(time), "-i", path.resolve(file), "-frames:v", "1", "-vf", `crop=iw:ih*${c.scene.layout === "card" ? 0.68 : PANEL}:0:0,scale=108:-2,format=gray`, "-f", "rawvideo", "-"], { timeout: 60_000, encoding: "buffer", maxBuffer: 1024 * 1024 }) as unknown as { stdout: Buffer };
     if (!stdout.length) continue;
@@ -67,7 +67,7 @@ export function critique(plan: PlanBody, m: Measured, sources: Source[], locked 
   const expected = planDuration(plan.clips);
   if (Math.abs(m.duration - expected) > 0.15) add(whole, { code: "length", severity: "blocking", evidence: `The file lasts ${m.duration.toFixed(2)} s; the plan is ${expected.toFixed(2)} s`, confidence: 1 });
   if (Math.abs(m.video - m.audio) > 0.1) add(whole, { code: "sync", severity: "blocking", evidence: `Picture ${m.video.toFixed(2)} s, sound ${m.audio.toFixed(2)} s`, confidence: 1 });
-  if (Number.isFinite(m.loudness) && Math.abs(m.loudness! + 14) > 1) add(whole, { code: "loudness", severity: "major", evidence: `${m.loudness} LUFS; the target is -14`, confidence: 1, ...(plan.audio.normalize ? {} : { fix: "Level the audio", op: { op: "audio" as const, normalize: true } }) });
+  if (Number.isFinite(m.loudness) && (plan.audio.volume ?? 1) === 1 && Math.abs(m.loudness! + 14) > 1) add(whole, { code: "loudness", severity: "major", evidence: `${m.loudness} LUFS; the target is -14`, confidence: 1, ...(plan.audio.normalize ? {} : { fix: "Level the audio", op: { op: "audio" as const, normalize: true } }) });
   if (Number.isFinite(m.peak) && m.peak! > -0.5) add(whole, { code: "clipping", severity: "major", evidence: `True peak ${m.peak} dBFS`, confidence: 0.9 });
   for (const [s, e] of m.black) add(sceneAt(s), { code: "black", severity: "blocking", evidence: `Black picture from ${s.toFixed(1)} to ${e.toFixed(1)} s`, confidence: 0.95 }, s);
   for (const [s, e] of m.frozen) {
@@ -116,10 +116,10 @@ export function critique(plan: PlanBody, m: Measured, sources: Source[], locked 
     if (!talking && p.speech > 2.5) add(p, { code: "no-caption", severity: "major", evidence: `${p.speech.toFixed(1)} s with no caption`, confidence: 0.6 });
     // The face is measured in the source; cropping sideways keeps its height in the frame.
     const face = sources.find(s => s.media.id === c.mediaId)?.analysis.subject;
-    const place = captionPlace(c.scene, plan.captions.position);
-    if (plan.captions.enabled && face && c.scene?.layout !== "split" && c.scene?.layout !== "card" && place !== "bottom") {
-      const line = place === "middle" ? 0.5 : 0.48;
-      if (Math.abs(face.cy - line) < face.size / 2 + 0.06) add(p, { code: "caption-over-face", severity: "major", evidence: `Captions sit at ${Math.round(line * 100)}% of the height, where the face is`, fix: "Move captions to the bottom", op: { op: "captions", position: "bottom" }, confidence: 0.75 });
+    const place = captionPlace(c.scene, plan.captions.position), own = plan.captions.y;
+    if (plan.captions.enabled && face && c.scene?.layout !== "split" && c.scene?.layout !== "card" && (place !== "bottom" || own !== undefined)) {
+      const line = own !== undefined ? own + 0.03 : place === "middle" ? 0.5 : 0.48;
+      if (Math.abs(face.cy - line) < face.size / 2 + 0.06) add(p, { code: "caption-over-face", severity: "major", evidence: `Captions sit at ${Math.round(line * 100)}% of the height, where the face is`, fix: "Move captions to the bottom", ...(own === undefined ? { op: { op: "captions" as const, position: "bottom" as const } } : {}), confidence: 0.75 });
     }
   }
   return findings;
@@ -127,7 +127,7 @@ export function critique(plan: PlanBody, m: Measured, sources: Source[], locked 
 
 /** Applies every safe fix once. Returns nothing when there is nothing to change. */
 export function fixes(plan: PlanBody, findings: Finding[], sources: Source[]): { body: PlanBody; changes: string[] } | undefined {
-  const ops = new Map(findings.filter(f => f.op).map(f => [JSON.stringify(f.op), f.op!]));
+  const ops = new Map(findings.filter(f => f.op && !lockedLayer(plan, f.op)).map(f => [JSON.stringify(f.op), f.op!]));
   return ops.size ? applyOps(plan, [...ops.values()], sources) : undefined;
 }
 

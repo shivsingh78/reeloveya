@@ -10,6 +10,7 @@ import type { MediaProbe } from "./types.ts";
 // Only local files in these containers: a playlist dressed up as a video cannot make FFmpeg open anything else.
 export const INPUT_GUARD = ["-protocol_whitelist", "file", "-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm"];
 export const IMAGE_GUARD = ["-protocol_whitelist", "file", "-format_whitelist", "png_pipe,jpeg_pipe,image2"];
+export const AUDIO_GUARD = ["-protocol_whitelist", "file", "-format_whitelist", "mp3,wav,mov,mp4,m4a,aac,ogg,flac"];
 const round = (n: number) => Math.round(n * 1000) / 1000;
 
 export async function sha256(file: string) {
@@ -85,6 +86,15 @@ export async function detectQuality(file: string): Promise<{ t: number; luma: nu
     if (v && out.length) out.at(-1)![v[1] === "blur" ? "blur" : "luma"] = round(Number(v[2]));
   }
   return out;
+}
+
+/** Background sound. A cover picture inside the file is ignored. */
+export async function probeSound(file: string): Promise<MediaProbe> {
+  let data: any;
+  try { data = JSON.parse((await run(ffprobePath(), ["-v", "error", ...AUDIO_GUARD, "-show_streams", "-show_format", "-of", "json", path.resolve(file)], { timeout: 30_000, maxBuffer: 1024 * 1024 })).stdout); } catch {}
+  const audio = data?.streams?.find((s: any) => s.codec_type === "audio"), duration = Number(data?.format?.duration ?? audio?.duration);
+  if (!audio || !(duration > 0.5)) throw new AppError("That file is not a readable MP3, M4A, WAV, OGG or FLAC sound");
+  return { duration: round(duration), width: 0, height: 0, fps: 0, videoCodec: "", audioCodec: audio.codec_name, hasAudio: true, container: String(data.format?.format_name ?? "") };
 }
 
 /** A still picture used as B-roll. Its duration is 0. */

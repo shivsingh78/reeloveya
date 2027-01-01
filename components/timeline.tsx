@@ -1,18 +1,20 @@
 "use client";
-import type { Clip, EditPlan } from "@/lib/edit/types";
+import { shows, type Placed } from "@/lib/edit/timeline";
+import type { EditPlan } from "@/lib/edit/types";
+import type { Selection } from "@/components/editor/layers";
 
-export interface Placed { c: Clip; i: number; from: number; length: number }
+export type { Placed };
 const secs = (n: number) => `${n.toFixed(1)} s`;
 
 /** Clips, graphics, zoom and captions on one time scale. It shows the stored plan; nothing here waits for a render. */
-export function Timeline({ plan, placed, total, selected, changed, onSelect }: { plan: EditPlan; placed: Placed[]; total: number; selected: string; changed: Set<string>; onSelect: (p: Placed) => void }) {
+export function Timeline({ plan, placed, total, selected, changed, time, onSelect, onPick, onSeek }: { plan: EditPlan; placed: Placed[]; total: number; selected: string; changed: Set<string>; time?: number; onSelect: (p: Placed) => void; onPick?: (s: Selection) => void; onSeek?: (t: number) => void }) {
   const left = (t: number) => `${(t / total) * 100}%`;
   const step = total > 90 ? 15 : total > 40 ? 5 : 2;
   const within = (p: Placed, source: number) => p.from + Math.min(p.length, Math.max(0, (source - p.c.start) / (p.c.speed ?? 1)));
-  const lane = (name: string, children: React.ReactNode, height = "h-7") => (
+  const lane = (name: string, children: React.ReactNode, height = "h-7", press?: (t: number) => void) => (
     <div className="flex border-t border-line/60">
       <span className="sticky left-0 z-10 flex w-20 shrink-0 items-center bg-panel pr-2 text-xs text-mute">{name}</span>
-      <div className={`relative min-w-0 flex-1 ${height}`}>{children}</div>
+      <div className={`relative min-w-0 flex-1 ${height} ${press ? "cursor-pointer" : ""}`} onClick={press && (e => { const r = e.currentTarget.getBoundingClientRect(); press(((e.clientX - r.left) / r.width) * total); })}>{children}</div>
     </div>
   );
   // Scale 1 to 3 drawn from the bottom to the top of the lane.
@@ -31,8 +33,9 @@ export function Timeline({ plan, placed, total, selected, changed, onSelect }: {
   };
   return (
     <div className="overflow-x-auto pb-1" tabIndex={0} role="group" aria-label="Timeline lanes">
-      <div style={{ minWidth: `max(100%, ${Math.round(Math.min(total * 22, placed.length * 90) + 80)}px)` }}>
-        {lane("", Array.from({ length: Math.floor(total / step) + 1 }, (_, i) => <span key={i} className="absolute top-0 border-l border-line pl-1 text-[11px] tabular-nums leading-5 text-mute" style={{ left: left(i * step) }}>{i * step}s</span>), "h-5")}
+      <div className="relative" style={{ minWidth: `max(100%, ${Math.round(Math.min(total * 22, placed.length * 90) + 80)}px)` }}>
+        {time !== undefined && <span aria-hidden className="pointer-events-none absolute inset-y-0 z-10 w-px bg-accent" style={{ left: `calc(5rem + (100% - 5rem) * ${time / total})` }} />}
+        {lane("", Array.from({ length: Math.floor(total / step) + 1 }, (_, i) => <span key={i} className="absolute top-0 border-l border-line pl-1 text-[11px] tabular-nums leading-5 text-mute" style={{ left: left(i * step) }}>{i * step}s</span>), "h-5", onSeek)}
         {lane("Clips", (
           <ol aria-label="Timeline" data-version={plan.version} className="absolute inset-0">
             {placed.map(p => {
@@ -60,6 +63,8 @@ export function Timeline({ plan, placed, total, selected, changed, onSelect }: {
         {lane("Captions", plan.captions.enabled
           ? placed.flatMap(p => p.c.captions.map((q, n) => <span key={`${p.c.id}-${n}`} title={q.text} className="absolute inset-y-1 truncate rounded-sm bg-amber-200/15 px-1 text-[11px] leading-5 text-amber-100" style={{ left: left(within(p, q.start)), width: `calc(${left(within(p, q.end) - within(p, q.start))} - 1px)` }}>{q.text}</span>))
           : <span className="text-xs leading-7 text-mute">Off</span>)}
+        {(plan.elements?.length ?? 0) > 0 && lane("Titles", plan.elements!.map(e => { const w = shows(placed, e); return w && <button key={e.id} type="button" title={e.text ?? "Picture"} onClick={() => onPick?.({ kind: "layer", id: e.id })} className={`absolute inset-y-0.5 truncate rounded bg-sky-900/60 px-1.5 text-left text-xs text-sky-100 ${e.hidden ? "opacity-40" : ""}`} style={{ left: left(w.from), width: left(Math.min(total, w.to) - w.from) }}>{e.text ?? "Picture"}</button>; }))}
+        {plan.audio.music && lane("Sound", <span className="absolute inset-y-0.5 w-full rounded bg-violet-900/40 px-1.5 text-xs leading-6 text-violet-100">Background sound</span>)}
       </div>
     </div>
   );

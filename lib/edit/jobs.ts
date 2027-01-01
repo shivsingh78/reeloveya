@@ -199,7 +199,7 @@ async function runAnalysis(job: EditJob, note: (t: string) => Promise<unknown>) 
   const mine = new Set(db.editProjects.filter(p => p.ownerId === project.ownerId).map(p => p.id));
   const hearing: Hearing = { language: project.language ?? "", names: vocabularyFor(project) };
   // B-roll is only shown, never cut up or transcribed, so it needs no analysis.
-  for (const m of db.editMedia.filter(x => x.projectId === job.projectId && x.role !== "broll")) {
+  for (const m of db.editMedia.filter(x => x.projectId === job.projectId && (x.role === "raw" || x.role === "reference"))) {
     let result = db.editAnalyses.find(a => a.mediaId === m.id);
     const usable = (a?: MediaAnalysis): a is MediaAnalysis => !!a && !speechStale(a, hearing) && !faceStale(a) && !pictureOld(a, m);
     if (!usable(result)) {

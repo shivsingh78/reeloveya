@@ -19,6 +19,14 @@ const round = (n: number) => Math.round(n * 1000) / 1000;
 const PAD = 0.15;
 
 const time = z.number().min(0).max(86_400);
+const share = z.number().min(0).max(1), hex = z.string().regex(/^#[0-9a-fA-F]{6}$/), font = z.enum(["poppins", "noto"]), align = z.enum(["left", "center", "right"]);
+export const elementSchema = z.strictObject({
+  id: z.string().regex(/^e\d{1,4}$/), kind: z.enum(["text", "image"]), clip: z.string().regex(/^c\d+$/), at: time, seconds: z.number().min(0.2).max(600),
+  x: share, y: share, width: z.number().min(0.02).max(1.5), rotation: z.number().min(-180).max(180).optional(), opacity: share.optional(), under: z.literal(true).optional(), hidden: z.literal(true).optional(),
+  text: z.string().min(1).max(200).optional(), font: font.optional(), size: z.number().min(0.02).max(0.4).optional(), color: hex.optional(), background: hex.optional(), align: align.optional(),
+  asset: z.string().min(1).optional(), crop: z.strictObject({ x: share, y: share, w: z.number().min(0.05).max(1), h: z.number().min(0.05).max(1) }).refine(c => c.x + c.w <= 1.001 && c.y + c.h <= 1.001, "the crop reaches outside the picture").optional(),
+  moves: z.array(z.strictObject({ at: z.number().min(0).max(600), x: share, y: share, scale: z.number().min(0.1).max(5) })).min(1).max(20).optional(),
+});
 export const planSchema = z.strictObject({
   projectId: z.string().min(1), aspect: z.enum(["9:16", "1:1", "16:9"]), sources: z.array(z.string()).min(1).max(30),
   clips: z.array(z.strictObject({
@@ -30,15 +38,21 @@ export const planSchema = z.strictObject({
       template: z.enum(TEMPLATES), layout: z.enum(LAYOUTS), title: z.string().max(60).optional(), value: z.number().int().min(0).max(1_000_000_000).optional(),
       items: z.array(z.strictObject({ text: z.string().max(30), at: time })).max(4).optional(), assets: z.array(z.string()).max(9).optional(), reason: z.string().max(120),
       need: z.strictObject({ status: z.enum(["available", "missing", "generatable", "optional"]), what: z.string().max(200), fallback: z.string().max(120) }).optional(),
+      hidden: z.literal(true).optional(), dx: z.number().min(-1).max(1).optional(), dy: z.number().min(-1).max(1).optional(), scale: z.number().min(0.3).max(2.5).optional(), opacity: share.optional(),
     }).optional(),
+    volume: z.number().min(0).max(2).optional(),
     tail: z.number().min(0).max(4).optional(),
     keyframes: z.array(z.strictObject({ at: time, scale: z.number().min(1).max(3), x: z.number().min(0).max(1), y: z.number().min(0).max(1) })).min(1).max(20).optional(),
     track: z.array(z.tuple([time, z.number().min(0).max(1)])).max(8).optional(),
     callout: z.strictObject({ start: time, end: time, text: z.string().min(1).max(40) }).optional(),
     broll: z.strictObject({ mediaId: z.string().min(1), start: time, end: time }).optional(),
   })).min(1).max(MAX_CLIPS),
-  captions: z.strictObject({ enabled: z.boolean(), position: z.enum(["bottom", "middle", "top"]), size: z.enum(["medium", "large"]), animation: z.enum(["none", "rise", "word"]).optional() }),
-  audio: z.strictObject({ keepOriginal: z.literal(true), normalize: z.boolean().optional() }),
+  captions: z.strictObject({ enabled: z.boolean(), position: z.enum(["bottom", "middle", "top"]), size: z.enum(["medium", "large"]), animation: z.enum(["none", "rise", "word"]).optional(),
+    font: font.optional(), color: hex.optional(), background: z.union([hex, z.literal("none")]).optional(), highlight: hex.optional(), scale: z.number().min(0.5).max(2).optional(), align: align.optional(), x: z.number().min(0.2).max(0.8).optional(), y: z.number().min(0.04).max(0.9).optional() }),
+  elements: z.array(elementSchema).max(60).optional(),
+  locks: z.array(z.string().regex(/^(video|captions|graphics|brand|audio|music|e\d{1,4})$/)).max(70).optional(),
+  audio: z.strictObject({ keepOriginal: z.literal(true), normalize: z.boolean().optional(), volume: z.number().min(0).max(2).optional(), fadeIn: z.number().min(0).max(5).optional(), fadeOut: z.number().min(0).max(5).optional(),
+    music: z.strictObject({ mediaId: z.string().min(1), volume: share, from: time.optional(), fadeIn: z.number().min(0).max(10).optional(), fadeOut: z.number().min(0).max(10).optional(), under: z.number().min(6).max(40) }).optional() }),
   color: z.enum(["none", "natural", "warm", "cool", "punchy"]).optional(),
   brand: z.string().min(1).max(40).optional(),
   stage: z.enum(["rough", "edit"]).optional(),
@@ -80,6 +94,15 @@ export function validatePlan(plan: unknown, projectId: string, media: EditMedia[
     previous = shown;
   }
   if (new Set(p.clips.map(c => c.id)).size !== p.clips.length) bad("clip ids repeat");
+  const ids = new Set(p.clips.map(c => c.id)), mine = (id: string, role: string) => media.some(x => x.id === id && x.projectId === projectId && x.role === role);
+  for (const e of p.elements ?? []) {
+    if (!ids.has(e.clip)) bad(`layer ${e.id} belongs to a clip that is not there`);
+    if (e.kind === "text" ? !e.text : !e.asset) bad(`layer ${e.id} has nothing to show`);
+    if (e.asset && !media.some(x => x.id === e.asset && x.projectId === projectId && x.role === "broll" && !x.probe.duration)) bad(`layer ${e.id} uses a picture that is not in this project`);
+    if (e.moves?.some((k, n) => n && k.at <= e.moves![n - 1].at)) bad(`the positions of layer ${e.id} are not in order`);
+  }
+  if (new Set(p.elements?.map(e => e.id)).size !== (p.elements?.length ?? 0)) bad("layer ids repeat");
+  if (p.audio.music && !mine(p.audio.music.mediaId, "music")) bad("the background sound is not in this project");
   return p;
 }
 

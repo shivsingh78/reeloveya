@@ -23,6 +23,7 @@
     "test:live": "tsx scripts/live-test.ts",
     "test:editor": "node tests/e2e-edit.mjs",
     "test:editor:live": "node tests/e2e-live.mjs",
+    "test:editor:manual": "node tests/e2e-manual.mjs",
     "test:ollama:mock": "node tests/e2e-ollama.mjs",
     "test:ollama": "REAL_OLLAMA=1 node tests/e2e-ollama.mjs"
   },

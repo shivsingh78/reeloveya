@@ -4,14 +4,14 @@ import { useParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, api, Badge, Label, Loading, Title } from "@/components/ui";
 import { useLive } from "@/components/live";
-import { Timeline } from "@/components/timeline";
-import { planDuration } from "@/lib/edit/timeline";
-import type { EditJob, EditMedia, EditPlan, EditProject, EditReference, MediaAnalysis } from "@/lib/edit/types";
+import { Editor } from "@/components/editor/editor";
+import { place } from "@/lib/edit/timeline";
+import type { EditJob, EditMedia, EditPlan, EditProject, EditReference, MediaAnalysis, PlanSummary } from "@/lib/edit/types";
 
 interface Detail {
   project: EditProject; media: Omit<EditMedia, "file">[];
   analyses: (Omit<MediaAnalysis, "frames"> & { frames: { t: number }[] })[];
-  references: EditReference[]; plans: EditPlan[]; jobs: EditJob[];
+  references: EditReference[]; /** the newest version whole, earlier ones by name */ plans: [EditPlan, ...PlanSummary[]] | []; jobs: EditJob[];
   observations: { id: string; topic: string; analysed: boolean }[];
   capabilities: Record<"transcription" | "visual", { available: boolean; detail: string }>;
   limits: { maxFileMb: number; maxDurationSec: number; maxFiles: number };
@@ -19,7 +19,7 @@ interface Detail {
 interface Flow { status: "idle" | "working" | "awaiting_approval" | "paused" | "cancelled" | "exported"; step?: string; version?: number; error?: string; progress?: string; stage?: "rough" | "edit" }
 const secs = (n: number) => `${n.toFixed(1)} s`;
 const STEPS: Record<string, string> = { analyze: "Analysing the footage", plan: "Planning the rough cut", compose: "Composing scenes from the approved rough cut", render: "Rendering the preview", revise: "Applying your changes", exportHD: "Rendering the final video", preview: "Rendering the preview", export: "Rendering the final video" };
-const maker = (p: EditPlan) => p.planner.source === "agent" ? p.planner.model ?? "AI app" : p.planner.source === "history" ? "undo or redo" : p.planner.source === "feedback" ? "you" : p.planner.source === "ollama" ? "local model" : "rules";
+const maker = (p: PlanSummary) => p.planner.source === "agent" ? p.planner.model ?? "AI app" : p.planner.source === "history" ? "undo or redo" : p.planner.source === "feedback" ? "you" : p.planner.source === "ollama" ? "local model" : "rules";
 const shape = (p?: EditPlan) => new Map(p?.clips.map(c => [c.id, JSON.stringify(c)]));
 
 export default function Workspace() {
@@ -34,6 +34,8 @@ export default function Workspace() {
   const [version, setVersion] = useState<number>();
   const [compare, setCompare] = useState<number>();
   const [selected, setSelected] = useState("");
+  const [earlier, setEarlier] = useState<Record<number, EditPlan>>({});
+  const [editing, setEditing] = useState(false);
   const [pending, setPending] = useState(false);
   const [lines, setLines] = useState<Record<number, string>>({});
   const [sceneNote, setSceneNote] = useState("");
@@ -56,6 +58,13 @@ export default function Workspace() {
     setData(d => d && { ...d, jobs: d.jobs.map(j => j.id === m.data.job ? { ...j, status: "running", progress: m.data.progress ?? j.progress } : j) });
     setFlow(f => f?.status === "working" ? { ...f, progress: m.data.progress } : f);
   }, []));
+  // What an earlier version contains is fetched when somebody looks at it. Versions never change, so once is enough.
+  useEffect(() => {
+    if (version === undefined || version === data?.plans[0]?.version || earlier[version]) return;
+    let on = true;
+    api<EditPlan>(`${base}/plans/${version}`).then(p => on && setEarlier(x => ({ ...x, [version]: p })), e => on && setMsg(e.message));
+    return () => { on = false; };
+  }, [version, data, earlier, base]);
   const newest = data?.plans[0]?.version, unsaved = Object.keys(lines).length > 0;
   // A new version is shown when it arrives, with what changed lit up. Typed corrections are not thrown away for it.
   useEffect(() => {
@@ -73,9 +82,12 @@ export default function Workspace() {
   }, [data, unsaved, version]);
   useEffect(() => { if (!changed.size) return; const t = setTimeout(() => setChanged(new Set()), 4000); return () => clearTimeout(t); }, [changed]);
 
+  const seekPlayer = useCallback((t: number) => { const v = player.current; if (v && v.paused && v.dataset.version === String(shown.current.newest)) v.currentTime = t; }, []);
+
   if (!data || !flow) return msg ? <Alert>{msg}</Alert> : <Loading />;
+  const head = data.plans[0], all: PlanSummary[] = data.plans, restored = (v?: number): PlanSummary | undefined => { let p = all.find(x => x.version === v); while (p?.restores) p = all.find(x => x.version === p!.restores); return p; };
   const raw = data.media.filter(m => m.role === "raw");
-  const plan = data.plans.find(p => p.version === version);
+  const plan = version === newest ? data.plans[0] : version === undefined ? undefined : earlier[version] ?? data.plans[0];
   const done = (kind: "preview" | "export", v?: number) => data.jobs.find(j => j.kind === kind && j.planVersion === v && j.status === "completed");
   const preview = done("preview", version), exported = done("export", version);
   const findings = preview?.info?.findings ?? [];
@@ -90,15 +102,15 @@ export default function Workspace() {
   // Words of a line the speech model was unsure of, while the line still says what it heard.
   const unsure = (q: { mediaId: string; start: number; end: number; text: string }) =>
     (heard.get(q.mediaId) ?? []).filter(w => (w.p ?? 1) < 0.5 && w.start >= q.start - 0.05 && w.start < q.end && q.text.includes(w.word)).map(w => w.word);
-  const roughVersions = data.plans.filter(p => p.stage === "rough");
+  const roughVersions = all.filter(p => p.stage === "rough");
   const assetName = (id: string) => data.media.find(m => m.id === id)?.name ?? "removed file";
-  const label = (v: number) => `Version ${v}${data.plans.find(p => p.version === v)?.stage === "rough" ? " (rough cut)" : ""}`;
+  const label = (v: number) => `Version ${v}${all.find(p => p.version === v)?.stage === "rough" ? " (rough cut)" : ""}`;
   // Rendering a preview does not stop anyone from editing on.
   const active = data.jobs.find(j => j.status === "running") ?? data.jobs.find(j => j.status === "queued");
   const ready = flow.status !== "working" && flow.status !== "paused" && !data.jobs.some(j => !["preview", "export"].includes(j.kind) && (j.status === "queued" || j.status === "running"));
   const older = preview ? undefined : data.jobs.filter(j => j.kind === "preview" && j.status === "completed").sort((a, b) => b.planVersion! - a.planVersion!)[0];
-  const head = data.plans[0], restored = (v?: number): EditPlan | undefined => { let p = data.plans.find(x => x.version === v); while (p?.restores) p = data.plans.find(x => x.version === p!.restores); return p; };
-  const canUndo = (restored(newest)?.version ?? 1) > 1, canRedo = !!head?.redo?.length;
+  const said = (p?: PlanSummary) => p && (p.changes?.join(". ") || `version ${p.version}`), undoing = restored(newest);
+  const can = { undo: (undoing?.version ?? 1) > 1 ? said(undoing) : undefined, redo: head?.redo?.length ? said(all.find(p => p.version === head.redo!.at(-1))) : undefined };
 
   async function act(fn: () => Promise<unknown>) {
     setMsg(""); setPending(true);
@@ -108,6 +120,7 @@ export default function Workspace() {
   const workflow = (body: object) => act(async () => setFlow(await api<Flow>(`${base}/workflow`, { method: "POST", body })));
   const change = (text: string) => workflow({ action: "changes", feedback: text, version: newest });
   const operate = (op: object) => act(() => api(`${base}/timeline`, { method: "POST", body: { base_version: newest, operations: [op] } }));
+  const rendering = data.jobs.find(j => j.kind === "preview" && j.planVersion === newest && (j.status === "queued" || j.status === "running"));
   const addRef = (body: object) => act(() => api(`${base}/references`, { method: "POST", body }));
   const submit = (fn: (values: Record<string, string>, form: HTMLFormElement) => unknown) => (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -115,7 +128,7 @@ export default function Workspace() {
   };
 
   // XMLHttpRequest, because fetch cannot report upload progress.
-  const send = (file: File, role: "raw" | "reference" | "broll") => new Promise<void>((resolve, reject) => {
+  const send = (file: File, role: "raw" | "reference" | "broll" | "music") => new Promise<void>((resolve, reject) => {
     const x = new XMLHttpRequest();
     x.open("POST", `/api/edit/upload/${id}?${new URLSearchParams({ name: file.name, role, rights: "yes" })}`);
     x.setRequestHeader("x-reeloveya-upload", "1");
@@ -124,27 +137,17 @@ export default function Workspace() {
     x.onerror = () => reject(new Error(`${file.name}: the connection was lost`));
     x.send(file);
   });
-  const pick = (role: "raw" | "reference" | "broll") => async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const pick = (role: "raw" | "reference" | "broll" | "music") => async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = [...(e.target.files ?? [])]; e.target.value = "";
     await act(async () => { try { for (const f of files) { setUpload({ name: f.name, percent: 0 }); await send(f, role); await reload(); } } finally { setUpload(undefined); } });
   };
-  const fileInput = (role: "raw" | "reference" | "broll", label: string) => (
-    <Label text={label}><input type="file" className="field" accept={`.mp4,.mov,.webm,video/mp4,video/quicktime,video/webm${role === "broll" ? ",.png,.jpg,.jpeg" : ""}`} multiple disabled={!rights || pending} onChange={pick(role)} /></Label>
+  const fileInput = (role: "raw" | "reference" | "broll" | "music", label: string) => (
+    <Label text={label}><input type="file" className="field" accept={role === "music" ? ".mp3,.m4a,.wav,.ogg,.flac" : `.mp4,.mov,.webm,video/mp4,video/quicktime,video/webm${role === "broll" ? ",.png,.jpg,.jpeg" : ""}`} multiple disabled={!rights || pending} onChange={pick(role)} /></Label>
   );
 
-  // Where each clip sits in the finished video.
-  let at = 0;
-  const placed = (plan?.clips ?? []).map((c, i) => {
-    if (i && c.transition.type === "crossfade") at -= c.transition.duration;
-    const length = planDuration([{ ...c, transition: { type: "cut", duration: 0 } }]);
-    const item = { c, i, from: at, length };
-    at += length;
-    return item;
-  });
-  const total = plan ? planDuration(plan.clips) : 0;
-  const clip = placed.find(p => p.c.id === selected);
+  const placed = place(plan?.clips ?? []);
   const num = (c: { id: string }) => c.id.slice(1);
-  const canChange = ready && latest && !pending;
+  const canChange = ready && latest && !pending && !editing;
 
   const footage = (
     <section className="card space-y-3">
@@ -218,13 +221,17 @@ export default function Workspace() {
         </div>
       )}
 
+      {plan && head && (
+        <Editor url={base} newest={head} shown={plan} media={data.media} ready={ready && !pending} can={can} changed={latest ? changed : new Set()} rendering={rendering ? rendering.progress || "Rendering the preview" : ""} upToDate={!!done("preview", newest)}
+          onSaved={reload} onRender={() => act(() => api(`${base}/previews`, { method: "POST", body: { planVersion: shown.current.newest } }))} onSeek={seekPlayer} onUnsaved={setEditing} />
+      )}
       {plan && (
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
           <section className="card min-w-0 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-medium">Version {plan.version}{plan.stage && <span className="ml-2"><Badge>{rough ? "Step 1 of 2: rough cut" : "Step 2 of 2: full edit"}</Badge></span>}{(approved === plan.version || data.project.roughApproval?.version === plan.version) && <span className="ml-2"><Badge tone="completed">approved</Badge></span>}</h2>
               {data.plans.length > 1 && <Label text="Compare with"><select className="field w-auto" value={compare ?? ""} onChange={e => setCompare(Number(e.target.value) || undefined)}>
-                <option value="">Nothing</option>{data.plans.filter(p => p.version !== plan.version).map(p => <option key={p.id} value={p.version}>{label(p.version)}</option>)}
+                <option value="">Nothing</option>{all.filter(p => p.version !== plan.version).map(p => <option key={p.id} value={p.version}>{label(p.version)}</option>)}
               </select></Label>}
             </div>
             {!rough && roughVersions.length > 0 && !compare && <button className="btn" onClick={() => setCompare(roughVersions[0].version)}>Before and after: show the rough cut beside it</button>}
@@ -234,10 +241,10 @@ export default function Workspace() {
                 return (
                   <figure key={v}>
                     <div className="flex h-[min(70vh,34rem)] items-center justify-center overflow-hidden rounded-lg bg-black">
-                      {j ? <video key={j.id} ref={i ? undefined : player} controls playsInline preload="metadata" className="h-full w-full" aria-label={i ? "Compared preview" : "Edited preview"} src={fileUrl(j)} />
+                      {j ? <video key={j.id} ref={i ? undefined : player} data-version={j.planVersion} controls playsInline preload="metadata" className="h-full w-full" aria-label={i ? "Compared preview" : "Edited preview"} src={fileUrl(j)} />
                         : <p className="px-4 text-center text-sm text-mute">{working ? "Rendering…" : "No preview for this version"}</p>}
                     </div>
-                    <figcaption className="mt-1 text-xs text-mute">{!own && j ? <span className="text-amber-300">This is the preview of version {j.planVersion}. The timeline below is version {v}. </span> : <>Version {v}</>}{own && j?.info && `, ${j.info.width}×${j.info.height} preview, ${secs(j.info.duration)}`}{j?.info?.warnings?.map(w => <span key={w} className="ml-2 text-amber-300">{w}</span>)}</figcaption>
+                    <figcaption className="mt-1 text-xs text-mute">{!own && j ? <span className="text-amber-300">This is the preview of version {j.planVersion}. The timeline is version {v}. </span> : <>Version {v}</>}{own && j?.info && `, ${j.info.width}×${j.info.height} preview, ${secs(j.info.duration)}`}{j?.info?.warnings?.map(w => <span key={w} className="ml-2 text-amber-300">{w}</span>)}</figcaption>
                   </figure>
                 );
               })}
@@ -254,31 +261,6 @@ export default function Workspace() {
                 <p className="mt-2 text-xs text-mute">These are measurements and rules. Nothing here judges taste, caption spelling or whether a graphic fits the meaning.</p>
               </details>
             )}
-            {!preview && !data.jobs.some(j => j.kind === "preview" && j.planVersion === version && (j.status === "queued" || j.status === "running")) && <button className="btn" disabled={pending} onClick={() => act(() => api(`${base}/previews`, { method: "POST", body: { planVersion: version } }))}>Render this preview</button>}
-
-            <div>
-              <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-medium">Timeline <span className="font-normal text-mute">{secs(total)}, {plan.clips.length} clips</span></h3>
-                <div className="flex gap-2">
-                  <button className="btn" disabled={!canChange || !canUndo} onClick={() => operate({ op: "undo" })}>Undo</button>
-                  <button className="btn" disabled={!canChange || !canRedo} onClick={() => operate({ op: "redo" })}>Redo</button>
-                </div>
-              </div>
-              <Timeline plan={plan} placed={placed} total={total} selected={selected} changed={latest ? changed : new Set()} onSelect={p => { setSelected(p.c.id); if (player.current && preview) player.current.currentTime = p.from + 0.05; }} />
-              {clip && (
-                <div className="mt-2 space-y-2 rounded-lg border border-line p-3 text-sm">
-                  <p className="text-mute"><span className="text-fg">Clip {num(clip.c)}</span> from {data.media.find(m => m.id === clip.c.mediaId)?.name}, {secs(clip.c.start)} to {secs(clip.c.end)}, {clip.c.framing === "fit" ? "whole picture" : "cropped"}</p>
-                  {clip.c.captions.length > 0 && <p className="text-mute">{clip.c.captions.map(q => q.text).join(" ")}</p>}
-                  <div className="flex flex-wrap gap-2">
-                    <button className="btn" disabled={!canChange || plan.clips.length < 2} onClick={() => change(`remove clip ${num(clip.c)}`)}>Remove</button>
-                    <button className="btn" disabled={!canChange || clip.i === 0} onClick={() => change(`move clip ${num(clip.c)} to position ${clip.i}`)}>Move earlier</button>
-                    <button className="btn" disabled={!canChange || clip.i === plan.clips.length - 1} onClick={() => change(`move clip ${num(clip.c)} to position ${clip.i + 2}`)}>Move later</button>
-                    <button className="btn" disabled={!canChange} onClick={() => change(`${clip.c.zoom === "none" ? "add" : "no"} zoom on clip ${num(clip.c)}`)}>{clip.c.zoom === "none" ? "Zoom in" : "No zoom"}</button>
-                    <button className="btn" disabled={!canChange || clip.length < 1.5} onClick={() => change(`cut from ${(clip.from + clip.length - 0.5).toFixed(2)} to ${(clip.from + clip.length).toFixed(2)} seconds`)}>Trim 0.5 s off the end</button>
-                  </div>
-                </div>
-              )}
-            </div>
           </section>
 
           <div className="min-w-0 space-y-4">
@@ -303,7 +285,7 @@ export default function Workspace() {
             <section className="card space-y-2">
               <h2 className="font-medium">History</h2>
               <ol className="max-h-72 space-y-1 overflow-y-auto text-sm">
-                {data.plans.map(p => (
+                {all.map(p => (
                   <li key={p.id}>
                     <button onClick={() => { setVersion(p.version); setSelected(""); }} aria-pressed={p.version === version} className={`w-full rounded-md border px-2 py-1.5 text-left ${p.version === version ? "border-indigo" : "border-line hover:border-mute"}`}>
                       <span className="font-medium">Version {p.version}</span> <span className="text-xs text-mute">{maker(p)}{p.parentVersion ? `, from ${p.parentVersion}` : ""}</span>
@@ -358,7 +340,7 @@ export default function Workspace() {
                 )}
                 {selected === c.id && <div className="flex flex-wrap gap-2">
                   <button className="btn" disabled={!canChange} onClick={() => change(`add a visual to scene ${num(c)}`)}>Add visual</button>
-                  <button className="btn" disabled={!canChange || c.scene?.template === "talk"} onClick={() => change(`remove the visual from scene ${num(c)}`)}>Remove visual</button>
+                  <button className="btn" disabled={!canChange || c.scene?.template === "talk"} onClick={() => operate({ op: "graphic", clip: c.id, template: "talk" })}>Remove visual</button>
                 </div>}
               </li>
             ))}
@@ -395,6 +377,16 @@ export default function Workspace() {
           {!rights && <p className="text-xs text-mute">Tick the rights box under Raw footage to upload.</p>}
           <ul className="space-y-1 text-sm">{data.media.filter(m => m.role === "broll").map(m => <li key={m.id} className="break-words">{m.name}</li>)}</ul>
           <p className="text-xs text-mute">It is placed when a word in the file name is spoken, or ask for it: add b-roll &quot;packaging&quot; to clip 2.</p>
+        </div>
+      </details>
+
+      <details className="card mt-4">
+        <summary className="cursor-pointer font-medium">Background sound <span className="text-sm font-normal text-mute">(optional, your own or licensed, {data.media.filter(m => m.role === "music").length})</span></summary>
+        <div className="mt-3 space-y-2">
+          {fileInput("music", "MP3, M4A, WAV, OGG or FLAC that you made or have a licence for. Nothing is downloaded for you.")}
+          {!rights && <p className="text-xs text-mute">Tick the rights box under Raw footage to upload.</p>}
+          <ul className="space-y-1 text-sm">{data.media.filter(m => m.role === "music").map(m => <li key={m.id} className="break-words">{m.name}, {secs(m.probe.duration)}</li>)}</ul>
+          <p className="text-xs text-mute">Choose it under Background sound in the layer list. It is turned down whenever somebody speaks.</p>
         </div>
       </details>
 

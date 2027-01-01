@@ -6,6 +6,14 @@ import { LAYOUTS, TEMPLATES } from "../edit/types.ts";
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,40}$/);
 const at = z.number().min(0).max(86_400);
 const clip = z.string().regex(/^(c\d{1,5}|@\d{1,5}(\.\d{1,3})?)$/).describe('A clip id such as "c3", or "@12.5" for the clip that plays second 12.5 of the footage (useful after a split in the same call)');
+const line = z.number().int().min(1).max(200), share = z.number().min(0).max(1), colour = z.string().regex(/^#[0-9a-fA-F]{6}$/), font = z.enum(["poppins", "noto"]), align = z.enum(["left", "center", "right"]);
+const layer = z.string().regex(/^e\d{1,4}$/);
+const look = {
+  x: share.optional(), y: share.optional(), width: z.number().min(0.02).max(1.5).optional(), rotation: z.number().min(-180).max(180).optional(), opacity: share.optional(),
+  seconds: z.number().min(0.2).max(600).optional(), font: font.optional(), size: z.number().min(0.02).max(0.4).optional().describe("Letter height as a share of the shorter side"), color: colour.optional(), background: colour.nullable().optional(), align: align.optional(),
+  crop: z.strictObject({ x: share, y: share, w: z.number().min(0.05).max(1), h: z.number().min(0.05).max(1) }).nullable().optional(), under: z.boolean().optional().describe("Beneath the graphics and captions"), hidden: z.boolean().optional(),
+  moves: z.array(z.strictObject({ at: z.number().min(0).max(600), x: share, y: share, scale: z.number().min(0.1).max(5) })).max(20).optional().describe("Positions over time, in seconds from when the layer appears. An empty list removes them"),
+};
 const clips = z.array(clip).min(1).max(80).optional().describe("Left out: every clip");
 
 export const operation = z.discriminatedUnion("op", [
@@ -17,7 +25,20 @@ export const operation = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("zoom"), value: z.enum(["none", "slow", "punch"]), clips }).describe("slow: gentle push in. punch: closer framing for the whole clip. none: also removes keyframes"),
   z.strictObject({ op: z.literal("zoom_keyframes"), clip, keyframes: z.array(z.strictObject({ at, scale: z.number().min(1).max(3), x: z.number().min(0).max(1).optional(), y: z.number().min(0).max(1).optional() })).max(20) })
     .describe("Zoom over time, eased. scale 1 is the whole frame. x and y (0 to 1) name the point that keeps its place; left out, the speaker's face. An empty list removes them"),
-  z.strictObject({ op: z.literal("captions"), enabled: z.boolean().optional(), position: z.enum(["top", "middle", "bottom"]).optional(), size: z.enum(["medium", "large"]).optional() }),
+  z.strictObject({ op: z.literal("captions"), enabled: z.boolean().optional(), position: z.enum(["top", "middle", "bottom"]).optional(), size: z.enum(["medium", "large"]).optional(), animation: z.enum(["none", "rise", "word"]).optional(),
+    font: font.nullable().optional(), color: colour.nullable().optional(), background: z.union([colour, z.literal("none")]).nullable().optional(), highlight: colour.nullable().optional(), scale: z.number().min(0.5).max(2).nullable().optional(), align: align.nullable().optional(),
+    x: z.number().min(0.2).max(0.8).nullable().optional(), y: z.number().min(0.04).max(0.9).nullable().optional() }).describe("Look and place of all captions. x is the middle and y the top, as shares of the frame, and replace position. null returns to the standard look"),
+  z.strictObject({ op: z.literal("caption_edit"), clip, line, text: z.string().max(90).optional(), start: at.optional(), end: at.optional() }).describe("Change one caption line, by its number in the clip from 1. An empty text removes it. Times are seconds of the footage"),
+  z.strictObject({ op: z.literal("caption_add"), clip, text: z.string().min(1).max(90), start: at, end: at }),
+  z.strictObject({ op: z.literal("graphic_style"), clip, hidden: z.boolean().optional(), dx: z.number().min(-1).max(1).optional(), dy: z.number().min(-1).max(1).optional(), scale: z.number().min(0.3).max(2.5).optional(), opacity: share.optional() }).describe("Hide, move or resize the graphic of a clip. dx and dy are shares of the frame from its usual place. Graphics that fill a panel can only be hidden"),
+  z.strictObject({ op: z.literal("layer_add"), kind: z.enum(["text", "image"]), clip, at: at.describe("The moment of the footage at which it appears"), text: z.string().min(1).max(200).optional(), picture: z.string().max(120).optional().describe("Name of an uploaded picture"), ...look }).describe("A free title or picture over the video. x and y are its middle, as shares of the frame"),
+  z.strictObject({ op: z.literal("layer_edit"), layer, clip: clip.optional(), at: at.optional(), text: z.string().min(1).max(200).optional(), ...look }),
+  z.strictObject({ op: z.literal("layer_remove"), layer }),
+  z.strictObject({ op: z.literal("layer_order"), layer, to: z.number().int().min(1).max(60) }).describe("1 is at the back"),
+  z.strictObject({ op: z.literal("lock"), layer: z.string().regex(/^(video|captions|graphics|brand|audio|music|e\d{1,4})$/), locked: z.boolean() }).describe("A locked layer refuses changes. Only a person can unlock one"),
+  z.strictObject({ op: z.literal("volume"), value: z.number().min(0).max(2), clips }).describe("1 is as recorded"),
+  z.strictObject({ op: z.literal("sound"), volume: z.number().min(0).max(2).optional(), fade_in: z.number().min(0).max(5).optional(), fade_out: z.number().min(0).max(5).optional(), level: z.boolean().optional().describe("Bring the voice to -14 LUFS") }).describe("The sound of the whole video"),
+  z.strictObject({ op: z.literal("music"), file: z.string().max(120).describe("Name of an uploaded sound. Empty removes it"), volume: share.default(0.5), from: at.optional().describe("Where in the sound file to begin"), fade_in: z.number().min(0).max(10).default(1), fade_out: z.number().min(0).max(10).default(2), under: z.number().min(6).max(40).default(18).describe("How many dB it stays below the voice while someone speaks") }).describe("Background sound the user uploaded and may use"),
   z.strictObject({ op: z.literal("caption_text"), from: z.string().min(1).max(90), to: z.string().min(1).max(90) }).describe("Correct misheard words. from: exactly as a caption shows them"),
   z.strictObject({
     op: z.literal("graphic"), clip, template: z.enum(TEMPLATES), layout: z.enum(LAYOUTS).optional(), title: z.string().max(60).optional(),
@@ -42,7 +63,7 @@ export const TOOLS = {
     description: "Copy a video from this computer into Reeloveya. Leave out project_id to start a new project. Only files in folders the owner approved can be read. Ask the user to confirm that they may use the footage before setting has_rights. Returns the editor link: ask the user to open it.",
     input: z.strictObject({
       path: z.string().min(1).max(1000), has_rights: z.literal(true), project_id: project_id.optional(),
-      role: z.enum(["raw", "broll", "reference"]).default("raw").describe("raw: footage to edit. broll: a picture or clip to show. reference: a video whose pace is measured, never copied"),
+      role: z.enum(["raw", "broll", "reference", "music"]).default("raw").describe("raw: footage to edit. broll: a picture or clip to show. music: background sound the user may use. reference: a video whose pace is measured, never copied"),
       name: z.string().min(1).max(80).optional(), language: z.enum(["hi", "en"]).optional().describe("Spoken language. Use hi for Hindi and Hinglish"),
       about: z.string().max(600).optional(), instructions: z.string().max(600).optional(), brand: z.string().max(40).optional(), target_seconds: z.number().int().min(5).max(600).optional(),
     }),
