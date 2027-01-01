@@ -187,7 +187,9 @@ try {
 
   // accounts and roles
   const password = "e2e-password-123";
+  await stop(); // only one program may change the data
   for (const role of ["editor", "approver"]) execFileSync("node_modules/.bin/tsx", ["scripts/user.ts", `${role}@e2e.local`, role], { env: { ...serverEnv, USER_PASSWORD: password } });
+  await start();
   check((await fetch(base + "/api/state")).status === 401, "API closed once accounts exist");
   check((await fetch(`${base}/api/renders/${render.id}/file`)).status === 401, "video is private");
   const signIn = async role => {

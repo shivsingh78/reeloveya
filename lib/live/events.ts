@@ -17,13 +17,20 @@ export function subscribe(projectId: string, listener: Listener): () => void {
   live.listeners.set(projectId, all.add(listener));
   return () => { all.delete(listener); if (!all.size) live.listeners.delete(projectId); };
 }
+const ends = globalThis as unknown as { rvEnds?: Set<() => void> };
+/** An open stream would keep a stopping server waiting for ever. Each one is closed as soon as it is told to stop. */
+export function untilShutdown(end: () => void): () => void {
+  const all = ends.rvEnds ??= (() => { const set = new Set<() => void>(); for (const s of ["SIGTERM", "SIGINT"] as const) process.on(s, () => { for (const f of [...set]) f(); }); return set; })();
+  all.add(end);
+  return () => { all.delete(end); };
+}
 export const watchers = (projectId: string) => live.listeners.get(projectId)?.size ?? 0;
 
 type Seen = { jobs: Map<string, { projectId: string; kind: string; status: string; progress: string; version?: number }>; projects: Map<string, { version: number; by: string; rest: string }> };
 /** The few facts of the store that a watcher cares about. */
 export function look(db: Database): Seen {
   const projects: Seen["projects"] = new Map();
-  for (const p of db.editProjects) projects.set(p.id, { version: 0, by: "", rest: `${p.updatedAt}|${p.approval?.version ?? ""}|${p.roughApproval?.version ?? ""}|${JSON.stringify(p.sharing ?? "")}|` });
+  for (const p of db.editProjects) projects.set(p.id, { version: 0, by: "", rest: `${p.updatedAt}|${p.approval?.version ?? ""}|${p.roughApproval?.version ?? ""}|${JSON.stringify(p.sharing ?? "")}|${p.cloud?.provider ?? ""}|` });
   for (const p of db.editPlans) { const x = projects.get(p.projectId); if (x && p.version > x.version) { x.version = p.version; x.by = p.planner.source; } }
   for (const m of [...db.editMedia, ...db.editAnalyses, ...db.editReferences]) { const x = projects.get(m.projectId); if (x) x.rest += `${m.id}${m.createdAt};`; }
   return { projects, jobs: new Map(db.editJobs.map(j => [j.id, { projectId: j.projectId, kind: j.kind, status: j.status, progress: j.progress, version: j.planVersion }])) };
