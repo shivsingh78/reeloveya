@@ -25,7 +25,7 @@ export const planSchema = z.strictObject({
     id: z.string().regex(/^c\d+$/), mediaId: z.string().min(1), start: time, end: time,
     framing: z.enum(["fit", "crop"]), cropX: z.number().min(0).max(1), zoom: z.enum(["none", "punch", "slow"]), speed: z.number().min(0.75).max(2).optional(),
     transition: z.strictObject({ type: z.enum(["cut", "fade", "crossfade"]), duration: z.number().min(0).max(0.5) }),
-    captions: z.array(z.strictObject({ start: time, end: time, text: z.string().min(1).max(90), words: z.array(z.strictObject({ start: time, end: time, word: z.string().min(1).max(60) })).max(12).optional(), key: z.string().max(60).optional() })).max(2000),
+    captions: z.array(z.strictObject({ start: time, end: time, text: z.string().min(1).max(90), words: z.array(z.strictObject({ start: time, end: time, word: z.string().min(1).max(60) })).max(12).optional(), key: z.string().max(60).optional(), fixed: z.literal(true).optional() })).max(2000),
     scene: z.strictObject({
       template: z.enum(TEMPLATES), layout: z.enum(LAYOUTS), title: z.string().max(60).optional(), value: z.number().int().min(0).max(1_000_000_000).optional(),
       items: z.array(z.strictObject({ text: z.string().max(30), at: time })).max(4).optional(), assets: z.array(z.string()).max(9).optional(), reason: z.string().max(120),

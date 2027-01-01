@@ -4,7 +4,7 @@ import { Annotation, Command, END, interrupt, START, StateGraph } from "@langcha
 import type { Principal } from "../auth.ts";
 import { AppError, repo } from "../store.ts";
 import { checkpointer } from "./checkpoints.ts";
-import { cancelJobs, onJobEnd, reconcileEdits, startJob, type JobInput } from "./jobs.ts";
+import { cancelJobs, MOVED, onJobEnd, reconcileEdits, startJob, type JobInput } from "./jobs.ts";
 import { planBody, validatePlan } from "./plan.ts";
 import { owned } from "./service.ts";
 import { approve, latestVersion, planAt, requireApproval, planHash } from "./versions.ts";
@@ -32,7 +32,7 @@ async function job(s: S, node: Step, kind: EditJobKind, input: JobInput = {}): P
 }
 
 /** A failed step is tried once more, then stops with its reason until the user decides. */
-const failed = (s: S, node: Step, error: string) => s.tries + 1 < ATTEMPTS
+const failed = (s: S, node: Step, error: string) => s.tries + 1 < ATTEMPTS && !error.startsWith(MOVED) // trying again by itself would bury that change
   ? new Command({ goto: node, update: { tries: s.tries + 1, seq: s.seq + 1, error } })
   : new Command({ goto: "paused", update: { failedAt: node, error } });
 const next = (s: S, goto: Step, update: Partial<S> = {}) => new Command({ goto, update: { tries: 0, seq: s.seq + 1, error: "", ...update } });

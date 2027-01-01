@@ -1,5 +1,6 @@
 /** Turns an approved rough cut into scenes. Choices come from the storyboard (a model, see storyboard.ts); what is
  *  here is the mechanics, and a deliberately plain fallback that works on any topic in any language. */
+import { readable } from "./written.ts";
 import { cropFor, FPS, MAX_CLIPS } from "./timeline.ts";
 import { cueWords, figures, sameWord } from "./sound.ts";
 import type { Clip, Cue, EditMedia, EditProject, MediaAnalysis, PlanBody, SceneSpec, Word } from "./types.ts";
@@ -113,7 +114,7 @@ export function direct(rough: PlanBody, sources: Source[], ctx: Context, choose:
       ...c, id: `c${i + 1}`, scene, zoom, callout: undefined, broll: undefined,
       framing: analysis.subject ? "crop" : c.framing, cropX: analysis.subject ? cropFor(media, analysis, rough.aspect, c.start, c.end) : c.cropX,
       track: trackFor(media, analysis, c, rough.aspect),
-      captions: phrases(c.captions).map(q => ({ ...q, key: (highlight && q.text.split(/\s+/).find(w => bare(w) === highlight)) ? highlight : keyword(q.text) })),
+      captions: readable(phrases(c.captions), c).map(q => ({ ...q, key: (highlight && q.text.split(/\s+/).find(w => bare(w) === highlight)) ? highlight : keyword(q.text) })),
     };
   });
   clips.at(-1)!.tail = 2.4;

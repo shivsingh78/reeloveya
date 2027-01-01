@@ -16,6 +16,7 @@ import { keyword, phrases, trackFor } from "./director.ts";
 import { asJob, stopWork } from "../live/work.ts";
 import { applyOps, parseFeedback, type Op } from "./revise.ts";
 import type { Source } from "./select.ts";
+import { readable, writtenIn } from "./written.ts";
 import { directorProblem, storyboard } from "./direct-ai.ts";
 import { addPlan, latestVersion, planAt, requireApproval } from "./versions.ts";
 import { fromAnalysis } from "./references.ts";
@@ -53,7 +54,7 @@ export async function startJob(who: Principal, projectId: string, kind: EditJobK
     if (kind === "revise") {
       text = String(feedback ?? "").trim().slice(0, String(feedback).startsWith("lines:") ? 30_000 : 600);
       if (text.length < 3) throw new AppError("Say what should change");
-      if (planVersion !== latestVersion(db, projectId) && !/version \d+/i.test(text))
+      if (planVersion !== latestVersion(db, projectId))
         throw new AppError("A newer version exists. Reload and give feedback on the latest one.", 409);
     }
     const same = db.editJobs.filter(j => j.projectId === projectId && j.kind === kind && (kind === "analyze" || kind === "plan" || j.planVersion === planVersion));
@@ -67,7 +68,7 @@ export async function startJob(who: Principal, projectId: string, kind: EditJobK
     const done = kind === "preview" || kind === "export" ? same.find(j => j.status === "completed" && j.file && existsSync(output(j))) : undefined;
     if (done) return done;
     if (db.editJobs.filter(active).length >= 5) throw new AppError("The queue is full. Wait for a job to finish.", 429);
-    const j: EditJob = { id: newId(), projectId, kind, status: "queued", createdAt: now(), attempts: 0, progress: "Waiting", planVersion, baseVersion: kind === "revise" ? planVersion : undefined, feedback: text, key, ...(timeline ? { timeline } : {}) };
+    const j: EditJob = { id: newId(), projectId, kind, status: "queued", createdAt: now(), attempts: 0, progress: "Waiting", planVersion, baseVersion: kind === "revise" ? planVersion : kind === "compose" || kind === "plan" ? latestVersion(db, projectId) : undefined, feedback: text, key, ...(timeline ? { timeline } : {}) };
     db.editJobs.push(j);
     return j;
   });
@@ -237,7 +238,7 @@ async function runPlan(job: EditJob, note: (t: string) => Promise<unknown>) {
   const { planner, ai, ...body } = await makePlan({ projectId: job.projectId, aspect: project.aspect, sources, refs: db.editReferences.filter(r => r.projectId === job.projectId), brief: project, broll: db.editMedia.filter(m => m.projectId === job.projectId && m.role === "broll") });
   // The rough cut is judged on its cuts and framing alone. Graphics and captions come after it is approved.
   const rough = { ...body, stage: "rough" as const, captions: { ...body.captions, enabled: false }, clips: body.clips.map(c => ({ ...c, zoom: "none" as const, callout: undefined, broll: undefined })) };
-  return repo.update(d => held(d, job) && addPlan(d, job.projectId, rough, { planner, ai, key: `plan:${job.id}` }).version); // earlier versions are never changed
+  return repo.update(d => held(d, job) && unmoved(d, job) && addPlan(d, job.projectId, rough, { planner, ai, key: `plan:${job.id}` }).version); // earlier versions are never changed
 }
 
 async function runCompose(job: EditJob, note: (t: string) => Promise<unknown>) {
@@ -246,7 +247,7 @@ async function runCompose(job: EditJob, note: (t: string) => Promise<unknown>) {
   const assets = db.editMedia.filter(m => m.projectId === job.projectId && m.role === "broll");
   const made = await storyboard(planBody(planAt(db, job.projectId, job.planVersion!)), sourcesOf(db, job.projectId), { brief: project, assets }, note);
   const body = validatePlan(made.body, job.projectId, db.editMedia);
-  return repo.update(d => held(d, job) && addPlan(d, job.projectId, body, { planner: made.planner, ai: made.ai, parentVersion: job.planVersion, changes: [`Composed ${body.clips.length} scenes from the approved rough cut`], key: `compose:${job.id}` }).version);
+  return repo.update(d => held(d, job) && unmoved(d, job) && addPlan(d, job.projectId, body, { planner: made.planner, ai: made.ai, parentVersion: job.planVersion, changes: [`Composed ${body.clips.length} scenes from the approved rough cut`], key: `compose:${job.id}` }).version);
 }
 
 /** What an outside AI app starts from: the clean rough cut, open for editing at once. Nothing is added that was not asked for. */
@@ -255,7 +256,7 @@ export function openTimeline(rough: PlanBody, sources: Source[]): PlanBody {
   return { ...rough, stage: "edit", cta: undefined, captions: { ...rough.captions, enabled: false, animation: "rise" }, clips: rough.clips.map(c => {
     const { media, analysis } = by.get(c.mediaId)!;
     return { ...c, zoom: "none" as const, callout: undefined, broll: undefined, track: c.framing === "crop" ? trackFor(media, analysis, c, rough.aspect) : undefined,
-      scene: { template: "talk" as const, layout: "full" as const, reason: "The speaker" }, captions: phrases(cuesFor(analysis, c.start, c.end)).map(q => ({ ...q, key: keyword(q.text) })) };
+      scene: { template: "talk" as const, layout: "full" as const, reason: "The speaker" }, captions: readable(phrases(cuesFor(analysis, c.start, c.end)), c).map(q => ({ ...q, key: keyword(q.text) })) };
   }) };
 }
 async function firstTimeline(job: EditJob, note: (t: string) => Promise<unknown>) {
@@ -268,8 +269,14 @@ async function firstTimeline(job: EditJob, note: (t: string) => Promise<unknown>
   return repo.update(d => held(d, job) && latestVersion(d, job.projectId) || addPlan(d, job.projectId, open, { planner, changes: ["First timeline: pauses and false starts removed"], key: `timeline:${job.id}` }).version);
 }
 
-export const sourcesOf = (db: Database, projectId: string) => db.editMedia.filter(m => m.projectId === projectId && m.role === "raw")
-  .map(media => ({ media, analysis: db.editAnalyses.find(a => a.mediaId === media.id)! })).filter(s => s.analysis);
+/** The footage of a project. With a version, also what the captions say in it and in the versions it was made from. */
+export function sourcesOf(db: Database, projectId: string, version?: number): Source[] {
+  const line: EditPlan[] = [], mine = new Map(version ? db.editPlans.filter(p => p.projectId === projectId).map(p => [p.version, p]) : []);
+  for (let p = version ? mine.get(version) : undefined; p; p = p.parentVersion && p.parentVersion < p.version ? mine.get(p.parentVersion) : undefined) line.push(p);
+  const written = writtenIn(line);
+  return db.editMedia.filter(m => m.projectId === projectId && m.role === "raw")
+    .map(media => ({ media, analysis: db.editAnalyses.find(a => a.mediaId === media.id)!, ...(version ? { written } : {}) })).filter(s => s.analysis);
+}
 
 /** A new version made from an earlier one by the requested changes only. */
 async function runRevision(job: EditJob, note: (t: string) => Promise<unknown>) {
@@ -289,7 +296,7 @@ async function runRevision(job: EditJob, note: (t: string) => Promise<unknown>) 
   if (!ops.length && !useAgent) throw new AppError(`Nothing was changed: "${unread.join("; ").slice(0, 200)}" was not understood. Try wording such as "remove clip 2", "captions bigger", "no zoom" or "make it 30 seconds".`, 422);
   const revert = ops.find(o => o.op === "revert");
   const from = revert ? planAt(db, job.projectId, revert.version) : base;
-  const sources = sourcesOf(db, job.projectId), broll = db.editMedia.filter(m => m.projectId === job.projectId && m.role === "broll");
+  const sources = sourcesOf(db, job.projectId, from.version), broll = db.editMedia.filter(m => m.projectId === job.projectId && m.role === "broll");
   const applied = applyOps(planBody(from), ops.filter(o => o.op !== "revert"), sources, `${project.context ?? ""} ${project.instructions ?? ""}`, broll, project);
   const changes = [...(revert ? [`Restored version ${revert.version}`] : []), ...applied.changes];
   let body = validatePlan(applied.body, job.projectId, db.editMedia), model: string | undefined, note_ = "Read by rules";
@@ -310,7 +317,7 @@ async function runRevision(job: EditJob, note: (t: string) => Promise<unknown>) 
   } else changes.push(...unread.map(u => `Not understood, so not changed: "${u.slice(0, 80)}"`));
   return repo.update(d => {
     held(d, job);
-    if (latestVersion(d, job.projectId) !== base.version && !revert) throw new AppError("A newer version was made meanwhile. Give the feedback again.", 409);
+    if (latestVersion(d, job.projectId) !== base.version) throw new AppError("A newer version was made meanwhile. Give the feedback again.", 409);
     return addPlan(d, job.projectId, body, { ai: carried(from, body), planner: { source: "feedback", model, ms: Date.now() - started, note: note_ }, parentVersion: from.version, changes, feedback: job.feedback!.startsWith("lines:") ? "Transcript corrected" : job.feedback, key: `revise:${job.id}` }).version;
   });
 }
@@ -329,6 +336,13 @@ class Cancelled extends Error {}
 function held(db: Database, job: EditJob): true {
   const j = db.editJobs.find(x => x.id === job.id);
   if (j?.status !== "running" || j.lease !== job.lease) throw new Cancelled();
+  return true;
+}
+export const MOVED = "The timeline was changed meanwhile";
+/** A change somebody made since the job was asked for is never buried under the job's result. */
+function unmoved(db: Database, job: EditJob): true {
+  const now = latestVersion(db, job.projectId);
+  if (job.baseVersion !== undefined && now !== job.baseVersion) throw new AppError(`${MOVED}: it is now at version ${now}, and this work began on ${job.baseVersion}. Nothing was replaced. Look at version ${now}, then try again.`, 409);
   return true;
 }
 type Listener = (projectId: string) => unknown;

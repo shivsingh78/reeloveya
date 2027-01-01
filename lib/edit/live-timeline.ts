@@ -39,7 +39,7 @@ function graphic(o: Extract<Operation, { op: "graphic" }>, c: Clip, assets: Edit
   const pictures = (o.pictures ?? []).map(name => assets.find(a => a.name === name && !a.probe.duration)?.id ?? refuse(`There is no uploaded picture called "${name}"`));
   const words = cueWords(c.captions), length = c.end - c.start, items = o.items ?? [];
   const spec: SceneSpec = {
-    template: o.template, reason: "Asked for by the AI app",
+    template: o.template, reason: "Set on the timeline",
     layout: ["hook", "strike", "flow", "channels", "callout", "lowerthird"].includes(o.template) ? "full" : o.layout === "card" ? "card" : "split",
     ...(o.title ? { title: text(o.title) } : {}), ...(pictures.length ? { assets: pictures } : {}),
     ...(items.length ? { items: items.map((it, i) => {
@@ -127,10 +127,11 @@ export async function applyTimeline(who: Principal, projectId: string, base: num
       return { version: plan.version, changes };
     }
 
-    const sources = sourcesOf(db, projectId), assets = db.editMedia.filter(m => m.projectId === projectId && m.role === "broll");
+    const sources = sourcesOf(db, projectId, head), assets = db.editMedia.filter(m => m.projectId === projectId && m.role === "broll");
     let body = planBody(current);
     const changes: string[] = [];
     if (body.stage !== "edit" && ops.some(o => o.op === "graphic" || o.op === "end_card" || o.op === "captions")) {
+      if (by.source === "person") throw new AppError("Approve the rough cut first. Captions and graphics are added to the approved cut.", 409);
       // The first approval is about the web workflow. Asking for graphics here opens the rough cut as an edit, unapproved.
       body = { ...body, stage: "edit", clips: body.clips.map(c => ({ ...c, scene: c.scene ?? { template: "talk", layout: "full", reason: "The speaker" } })) };
       changes.push("Opened the rough cut for full editing");

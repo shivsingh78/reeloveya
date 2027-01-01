@@ -101,3 +101,33 @@ export function spellEnglish(words: Word[]): { words: Word[]; fixes: Fix[] } {
 }
 
 export const cueWords = (cues: Cue[]): Word[] => cues.flatMap(q => q.words?.length ? q.words : q.text.split(/\s+/).map(word => ({ word, start: q.start, end: q.end })));
+
+const COMMON: Record<string, string> = {};
+"है hai हैं hain में mein मैं main नहीं nahi नही nahi और aur की ki के ke का ka को ko से se ये ye यह ye वो wo वह wo तो to भी bhi हम hum आप aap क्या kya क्यों kyu कि ki पर par ही hi हो ho था tha थे the थी thi एक ek दो do बहुत bahut लिए liye"
+  .split(" ").forEach((w, i, all) => { if (i % 2) COMMON[all[i - 1].normalize("NFC")] = w; });
+const SOUNDS: Record<string, string> = {}, SIGNS: Record<string, string> = { "ा": "a", "ि": "i", "ी": "i", "ु": "u", "ू": "u", "ृ": "ri", "े": "e", "ै": "ai", "ो": "o", "ौ": "au", "ॉ": "o", "ॅ": "e" };
+[..."कखगघङचछजझञटठडढणतथदधनपफबभमयरलवशषसह"].forEach((ch, i) => { SOUNDS[ch] = "k kh g gh n ch chh j jh n t th d dh n t th d dh n p ph b bh m y r l v sh sh s h".split(" ")[i]; });
+const VOWELS: Record<string, string> = { "अ": "a", "आ": "aa", "इ": "i", "ई": "i", "उ": "u", "ऊ": "u", "ऋ": "ri", "ए": "e", "ऐ": "ai", "ओ": "o", "औ": "au", "ऑ": "o" };
+const DOTTED: Record<string, string> = { "ज": "z", "ड": "d", "ढ": "dh", "फ": "f", "क": "q", "ख": "kh", "ग": "g" };
+/** A Hindi word in Roman letters, roughly as people type it. Spelling only: English words come out as they sound. */
+export function romanise(word: string): string {
+  return word.normalize("NFD").replace(/[\p{Script=Devanagari}\p{M}]+/gu, run => {
+    const known = COMMON[run.normalize("NFC")];
+    if (known) return known;
+    const parts: { c: string; v: string | null }[] = []; // v null: the vowel that is written nowhere and often not said
+    for (const ch of run) {
+      const last = parts.at(-1);
+      if (SOUNDS[ch]) parts.push({ c: SOUNDS[ch], v: null });
+      else if (ch === "़" && last) last.c = DOTTED[Object.keys(SOUNDS).find(k => SOUNDS[k] === last.c) ?? ""] ?? last.c;
+      else if (SIGNS[ch] && last) last.v = SIGNS[ch];
+      else if (ch === "्" && last) last.v = "";
+      else if (VOWELS[ch]) parts.push({ c: "", v: VOWELS[ch] });
+      else if ((ch === "ं" || ch === "ँ") && last) { if (last.v === null) last.v = "a"; parts.push({ c: "n", v: "" }); }
+      else if (/\d/.test(ch)) parts.push({ c: ch, v: "" });
+      else if (/[०-९]/.test(ch)) parts.push({ c: String("०१२३४५६७८९".indexOf(ch)), v: "" });
+    }
+    // Silent at the end of a word, and between two syllables that have a vowel of their own.
+    for (let i = parts.length - 1; i >= 0; i--) if (parts[i].v === null) parts[i].v = parts.length > 1 && (i === parts.length - 1 || (i > 0 && parts[i - 1].v !== "" && !!parts[i + 1].v)) ? "" : "a";
+    return parts.map(p => p.c + p.v).join("");
+  });
+}

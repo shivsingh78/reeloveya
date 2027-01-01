@@ -1,11 +1,13 @@
 /** Feedback becomes a short list of typed operations applied to the existing timeline. Everything a
  *  request does not mention stays exactly as it was. */
+import { isDeepStrictEqual } from "node:util";
 import { keyword, phrases, sceneFor, type Context } from "./director.ts";
 import { AppError } from "../store.ts";
 import { calloutsFor } from "./context.ts";
 import { cropFor, cuesFor, planDuration } from "./timeline.ts";
 import { fitTarget, sentences, type Segment, type Source } from "./select.ts";
-import type { Clip, ColorPreset, EditMedia, PlanBody, RemovalReason, SceneSpec } from "./types.ts";
+import { inRoman, linesFor, LONGEST, readable, recaption, timedWords } from "./written.ts";
+import type { Clip, ColorPreset, Cue, EditMedia, PlanBody, RemovalReason, SceneSpec } from "./types.ts";
 
 export type Op =
   | { op: "removeClips"; clips: string[] }
@@ -18,6 +20,7 @@ export type Op =
   | { op: "restore"; reason: "silence" | "cuts" }
   | { op: "captions"; enabled?: boolean; position?: "top" | "middle" | "bottom"; size?: "medium" | "large"; animation?: "none" | "rise" | "word" }
   | { op: "captionText"; from: string; to: string }
+  | { op: "tidyCaptions" }
   | { op: "transition"; type: "cut" | "fade" | "crossfade"; clips?: string[] }
   | { op: "zoom"; value: "none" | "punch" | "slow"; clips?: string[] }
   | { op: "speed"; value: number; clips?: string[] }
@@ -123,16 +126,16 @@ export function parseFeedback(text: string, duration: number): { ops: Op[]; unre
 }
 
 const outLength = (c: Clip) => (c.end - c.start) / (c.speed ?? 1);
-const clampCues = (c: Clip, start: number, end: number) =>
-  c.captions.filter(q => q.end > start + 0.05 && q.start < end - 0.05).map(q => {
+/** Only the words still heard stay on screen, also where a person corrected them. */
+const clampCues = (c: Clip, start: number, end: number): Cue[] =>
+  c.captions.filter(q => q.end > start + 0.05 && q.start < end - 0.05).flatMap((q): Cue[] => {
     const from = round(Math.max(start, q.start)), to = round(Math.min(end, q.end));
-    // Only the words still heard stay on screen. Text a person has edited no longer matches the words, so it is kept whole.
-    if (q.words && (from > q.start || to < q.end) && q.words.map(w => w.word).join(" ") === q.text) {
-      const words = q.words.filter(w => (w.start + w.end) / 2 >= start && (w.start + w.end) / 2 < end);
-      if (words.length < q.words.length) q = { ...q, words, text: words.map(w => w.word).join(" ") };
-    }
-    return { ...q, start: from, end: to, ...(q.words ? { words: q.words.map(w => ({ ...w, start: Math.min(to, Math.max(from, w.start)), end: Math.min(to, Math.max(from, w.end)) })) } : {}) };
-  }).filter(q => q.text);
+    if (from === q.start && to === q.end) return [q];
+    const all = timedWords(q), words = all.filter(w => (w.start + w.end) / 2 >= start && (w.start + w.end) / 2 < end);
+    if (!words.length) return [];
+    const text = words.length < all.length ? words.map(w => w.word).join(" ") : q.text, { key, words: _w, ...rest } = q;
+    return [{ ...rest, start: from, end: to, text, ...(words.length <= 12 ? { words: words.map(w => ({ ...w, start: Math.min(to, Math.max(from, w.start)), end: Math.min(to, Math.max(from, w.end)) })) } : {}), ...(key && text.toLowerCase().includes(key.toLowerCase()) ? { key } : {}) }];
+  });
 /** A callout or B-roll stays only as far as the trimmed clip still covers it. */
 function keepOverlays(c: Clip): Clip {
   for (const k of ["callout", "broll"] as const) {
@@ -147,7 +150,7 @@ const part = (c: Clip, start: number, end: number, id: string): Clip => keepOver
 
 /** Returns a new body; the given one is not changed. */
 export function applyOps(input: PlanBody, ops: Op[], sources: Source[], about = "", broll: EditMedia[] = [], brief?: Context["brief"]): { body: PlanBody; changes: string[] } {
-  const body = structuredClone(input);
+  const body = structuredClone(input), roman = inRoman(input);
   const changes: string[] = [];
   const by = new Map(sources.map(s => [s.media.id, s]));
   let last = Math.max(0, ...body.clips.map(c => Number(c.id.slice(1))));
@@ -173,7 +176,8 @@ export function applyOps(input: PlanBody, ops: Op[], sources: Source[], about = 
       const media = by.get(c.mediaId)!.media;
       const start = round(Math.max(0, o.start)), end = round(Math.min(media.probe.duration, o.end));
       if (end - start < 0.3) fail("A clip cannot be shorter than 0.3 s.");
-      const captions = start >= c.start && end <= c.end ? clampCues(c, start, end) : c.captions.length ? cuesFor(by.get(c.mediaId)!.analysis, start, end) : [];
+      const { analysis, written = [] } = by.get(c.mediaId)!, kept = clampCues(c, start, end);
+      const captions = c.captions.length && (start < c.start || end > c.end) ? recaption(c, kept, start, end, analysis, written, roman) : kept;
       if (start !== c.start) delete c.track; // its times count from the start of the clip
       Object.assign(c, { start, end, captions, ...(c.framing === "crop" ? { cropX: cropFor(media, by.get(c.mediaId)!.analysis, body.aspect, start, end) } : {}) });
       keepOverlays(c);
@@ -231,8 +235,8 @@ export function applyOps(input: PlanBody, ops: Op[], sources: Source[], about = 
       body.removed = body.removed.filter(r => !back.includes(r));
       const model = body.clips[0];
       for (const r of back) {
-        const { analysis, media } = by.get(r.mediaId)!;
-        const clip: Clip = { ...model, callout: undefined, broll: undefined, speed: model.speed, id: fresh(), mediaId: r.mediaId, start: r.start, end: r.end, cropX: model.framing === "crop" ? cropFor(media, analysis, body.aspect) : 0.5, zoom: "none", transition: { type: "cut", duration: 0 }, captions: body.captions.enabled ? cuesFor(analysis, r.start, r.end) : [] };
+        const { analysis, media, written = [] } = by.get(r.mediaId)!;
+        const clip: Clip = { ...model, callout: undefined, broll: undefined, speed: model.speed, id: fresh(), mediaId: r.mediaId, start: r.start, end: r.end, cropX: model.framing === "crop" ? cropFor(media, analysis, body.aspect) : 0.5, zoom: "none", transition: { type: "cut", duration: 0 }, captions: body.captions.enabled ? linesFor(analysis, written, r.start, r.end, roman) : [] };
         // Placed before the first later moment of the same file, leaving the rest of the order alone.
         const next = body.clips.findIndex(c => c.mediaId === r.mediaId && c.start >= r.end - 0.05);
         const after = body.clips.map(c => c.mediaId === r.mediaId && c.end <= r.start + 0.05).lastIndexOf(true);
@@ -243,7 +247,7 @@ export function applyOps(input: PlanBody, ops: Op[], sources: Source[], about = 
       const { op: _op, ...set } = o;
       if (set.enabled || set.position || set.size) {
         if (!sources.some(s => s.analysis.transcript.segments.length)) fail("Captions are not possible: there is no reliable transcript for this footage.");
-        if (set.enabled && !body.clips.some(c => c.captions.length)) body.clips.forEach(c => { c.captions = cuesFor(by.get(c.mediaId)!.analysis, c.start, c.end); });
+        if (set.enabled && !body.clips.some(c => c.captions.length)) body.clips.forEach(c => { const { analysis, written = [] } = by.get(c.mediaId)!; c.captions = linesFor(analysis, written, c.start, c.end, roman); });
       }
       Object.assign(body.captions, set);
       changes.push(`Captions: ${Object.entries(set).map(([k, v]) => (k === "enabled" ? (v ? "on" : "off") : `${k} ${v}`)).join(", ")}`);
@@ -252,10 +256,13 @@ export function applyOps(input: PlanBody, ops: Op[], sources: Source[], about = 
       let hits = 0;
       for (const c of body.clips) for (const q of c.captions) {
         const at = q.text.toLowerCase().indexOf(wanted);
-        if (at >= 0) { q.text = `${q.text.slice(0, at)}${o.to}${q.text.slice(at + wanted.length)}`.trim().slice(0, 90) || q.text; hits++; }
+        if (at >= 0) { q.text = `${q.text.slice(0, at)}${o.to}${q.text.slice(at + wanted.length)}`.trim().slice(0, 90) || q.text; reword(q); hits++; }
       }
       if (!hits) fail(`No caption contains "${o.from}".`);
       changes.push(`Caption "${o.from}" changed to "${o.to}"`);
+    } else if (o.op === "tidyCaptions") {
+      for (const c of body.clips) c.captions = readable(c.captions, c);
+      changes.push("Captions that only flashed were joined or held longer");
     } else if (o.op === "transition") {
       for (const c of pick(o.clips)) c.transition = { type: o.type, duration: o.type === "cut" ? 0 : 0.25 };
       changes.push(`Transition ${o.type}${which(o.clips)}`);
@@ -390,6 +397,13 @@ export function applyOps(input: PlanBody, ops: Op[], sources: Source[], about = 
   return { body, changes };
 }
 
+/** Gives a line that was worded by hand its word times and its highlight again. */
+export function reword(q: Cue) {
+  const words = timedWords(q), key = q.key && q.text.toLowerCase().includes(q.key.toLowerCase()) ? q.key : keyword(q.text);
+  delete q.key; delete q.words;
+  Object.assign(q, { fixed: true }, words.length <= 12 ? { words } : {}, key ? { key } : {});
+}
+
 /** Keeps transitions legal after clips moved or shrank. */
 function settle(body: PlanBody, input?: PlanBody) {
   // The end card always belongs to whichever clip is now last.
@@ -403,17 +417,14 @@ function settle(body: PlanBody, input?: PlanBody) {
     const d = i ? round(Math.min(0.25, outLength(c) / 2, outLength(body.clips[i - 1]) / 2)) : 0;
     c.transition = d >= 0.1 ? { type: "crossfade", duration: d } : { type: "cut", duration: 0 };
   });
-  const untouched = new Set(body.clips.filter(c => { const o = input?.clips.find(x => x.id === c.id); return o?.start === c.start && o.end === c.end; }).map(c => c.id));
-  // Lines that came straight from the transcript are cut to the short ones an edit shows.
-  if (body.stage === "edit") for (const c of body.clips) c.captions = c.captions.flatMap(q => { const p = phrases([q]); return p.length > 1 ? p.map(x => ({ ...x, key: keyword(x.text) })) : [q]; }).reduce<Clip["captions"]>((all, q) => {
-    // A last word too short to read joins the line before it.
-    const before = all.at(-1);
-    if (!untouched.has(c.id) && before?.words && q.words && (q.end - q.start) / (c.speed ?? 1) < 0.35 && q.start - before.end < 0.3) {
-      const text = `${before.text} ${q.text}`;
-      if (text.length <= 36) { all[all.length - 1] = { ...before, end: q.end, text, words: [...before.words, ...q.words] }; return all; }
-    }
-    return [...all, q];
-  }, []);
+  const untouched = new Set(body.clips.filter(c => { const o = input?.clips.find(x => x.id === c.id); return o?.start === c.start && o.end === c.end && o.speed === c.speed && isDeepStrictEqual(o.captions, c.captions); }).map(c => c.id));
+  // Lines that came straight from the transcript are cut to the short ones an edit shows; none of them may only flash.
+  // A clip that was not changed keeps its lines exactly, unless one is too long to fit.
+  if (body.stage === "edit") for (const c of body.clips) {
+    const same = untouched.has(c.id);
+    if (same && c.captions.every(q => q.fixed || q.text.length <= LONGEST)) continue;
+    c.captions = readable(c.captions.flatMap(q => { const p = q.fixed ? [q] : phrases([q]); return p.length > 1 ? p.map(x => ({ ...x, key: keyword(x.text) })) : [q]; }), c);
+  }
   body.sources = [...new Set(body.clips.map(c => c.mediaId))];
   body.removed = body.removed.slice(-500);
 }

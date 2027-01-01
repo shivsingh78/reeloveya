@@ -1,8 +1,10 @@
 /** Deterministic footage selection: what is waste, what is strong, and what fits a target length. No model. */
+import type { Written } from "./written.ts";
 import type { EditMedia, MediaAnalysis, RemovalReason, Word } from "./types.ts";
 
 export interface Segment { id: string; mediaId: string; start: number; end: number; text: string }
-export type Source = { media: EditMedia; analysis: MediaAnalysis };
+/** `written`: what the captions of this edit have said so far. It outranks the transcript. */
+export type Source = { media: EditMedia; analysis: MediaAnalysis; written?: Written[] };
 export interface Dropped { mediaId: string; start: number; end: number; reason: RemovalReason }
 export interface Score { total: number; relevance: number; information: number; hook: number; visual: number; pacing: number }
 

@@ -1,15 +1,13 @@
 node_modules
-.next
+.next*/
 data
 *.tsbuildinfo
 .env*
 .e2e-data-*
 !.env.example
-.next-test
 
 # Real footage and exports never go into Git; synthetic fixtures live in samples/
 /*.mov
 /*.MOV
 /*.mp4
 __pycache__/
-.next-p0/
