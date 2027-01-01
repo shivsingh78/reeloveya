@@ -7,6 +7,7 @@ import { reconcileImports } from "./apify/imports.ts";
 import { reconcile } from "./render/queue.ts";
 import { reconcileEdits } from "./edit/jobs.ts"; // also registers the editor job handler
 import "./edit/workflow.ts"; // listens for finished jobs
+import { nudge } from "./edit/batch.ts";
 
 const g = globalThis as unknown as { rvBooted?: boolean };
 export async function boot() {
@@ -18,5 +19,6 @@ export async function boot() {
   await safely(reconcileImports);
   await safely(reconcile);
   await safely(reconcileEdits);
+  await safely(nudge);
   setInterval(() => void safely(() => runDueWatch()), 60_000).unref();
 }

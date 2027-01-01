@@ -134,6 +134,20 @@ export interface MemoryEvent {
   projectId?: string; clientId?: string; version?: number; reason?: string; of?: string; key?: string;
   data?: { rules?: StyleRules; spellings?: { heard: string; written: string }[]; version?: number; about?: string[]; hook?: string; opening?: string; graphics?: string[]; seconds?: number; cutsPerMinute?: number; look?: StyleRules; score?: number; findings?: string[] };
 }
+export type BatchStep = "analyze" | "plan" | "compose" | "preview" | "revise" | "export";
+export interface BatchItem {
+  id: string; projectId: string; name: string; key?: string;
+  step: BatchStep; state: "waiting" | "working" | "review" | "exported" | "failed" | "cancelled";
+  seq: number; tries: number; repairs: number; // seq names each step once, so that a restart finds its job again
+  job?: string; version?: number; feedback?: string; error?: string;
+  before?: { version: number; score: number }; // what an automatic repair started from
+}
+export interface Batch {
+  id: string; ownerId: string; name: string; createdAt: string; clientId?: string; status: "open" | "paused" | "cancelled";
+  brief: { context?: string; instructions?: string; brand?: string; language?: "hi" | "en"; targetSec?: number };
+  cloud?: "openai" | "anthropic"; // the person allowed this company for every video of the batch
+  items: BatchItem[];
+}
 export interface AiReport { calls: number; asked: number; accepted: number; retried: number; failures: string[]; fallback: { scene: number; why: string }[] }
 export interface EditPlan extends PlanBody {
   id: string; version: number; createdAt: string;

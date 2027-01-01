@@ -20,10 +20,10 @@ const maps = [
   // Projects first: the rows below reference them.
   ["editProjects", t.editProjects, true], ["editMedia", t.editMedia, false], ["editAnalyses", t.editAnalyses, false],
   ["editReferences", t.editReferences, false], ["editPlans", t.editPlans, false], ["editJobs", t.editJobs, false],
-  ["clients", t.clients, false], ["clientStyles", t.clientStyles, false], ["editMemory", t.editMemory, false],
+  ["clients", t.clients, false], ["clientStyles", t.clientStyles, false], ["editMemory", t.editMemory, false], ["batches", t.batches, true],
 ] as const;
 // A database from before one of these migrations keeps serving everything else.
-const LATER: Record<string, string> = { editProjects: "edit_jobs", editMedia: "edit_jobs", editAnalyses: "edit_jobs", editReferences: "edit_jobs", editPlans: "edit_jobs", editJobs: "edit_jobs", clients: "edit_memory", clientStyles: "edit_memory", editMemory: "edit_memory" };
+const LATER: Record<string, string> = { editProjects: "edit_jobs", editMedia: "edit_jobs", editAnalyses: "edit_jobs", editReferences: "edit_jobs", editPlans: "edit_jobs", editJobs: "edit_jobs", clients: "edit_memory", clientStyles: "edit_memory", editMemory: "edit_memory", batches: "batches" };
 
 const rowId = (name: string, r: any) => (name === "profiles" ? `${r.synthetic ? "syn:" : ""}${r.username.toLowerCase()}` : keyOf(r));
 const toRow = (name: string, r: any): Row => {

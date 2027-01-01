@@ -131,7 +131,7 @@ async function drive(projectId: string) {
   }
 }
 export const advance = (projectId: string) => locked(projectId, () => drive(projectId));
-onJobEnd(advance);
+onJobEnd("workflow", advance);
 
 async function begin(projectId: string, ownerId: string, entry: "analyze" | "approval", version: number) {
   const run = await repo.update(db => { const p = db.editProjects.find(x => x.id === projectId)!; return (p.run = (p.run ?? 0) + 1); });

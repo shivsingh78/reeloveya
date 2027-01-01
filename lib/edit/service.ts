@@ -51,7 +51,7 @@ export async function createProject(who: Principal, input: { name?: unknown; asp
   const aspect = (input.aspect ?? "9:16") as Aspect;
   if (aspect !== "9:16") throw new AppError("Only vertical 9:16 reels are supported for now");
   return repo.update(db => {
-    if (db.editProjects.filter(p => p.ownerId === who.id).length >= 100) throw new AppError("Project limit reached", 429);
+    if (db.editProjects.filter(p => p.ownerId === who.id).length >= 1000) throw new AppError("Project limit reached", 429);
     const p: EditProject = { id: newId(), ownerId: who.id, name, aspect, createdAt: now(), updatedAt: now(), ...brief(input) };
     db.editProjects.unshift(p);
     if (input.clientId) setClient(db, who, p, input.clientId);

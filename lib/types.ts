@@ -1,5 +1,5 @@
 import type { AiId } from "./ai/prefs.ts";
-import type { EditJob, EditMedia, EditPlan, EditProject, EditReference, MediaAnalysis, Client, ClientStyle, MemoryEvent } from "./edit/types.ts";
+import type { EditJob, EditMedia, EditPlan, EditProject, EditReference, MediaAnalysis, Batch, Client, ClientStyle, MemoryEvent } from "./edit/types.ts";
 export type Language = "english" | "hindi" | "hinglish";
 export type ScriptStatus = "DRAFT" | "IN_REVIEW" | "APPROVED" | "REJECTED";
 export type RenderStatus = "queued" | "rendering" | "completed" | "failed";
@@ -71,7 +71,7 @@ export interface Activity { id: string; at: string; text: string; ownerId?: stri
 export interface Database {
   editProjects: EditProject[]; editMedia: EditMedia[]; editAnalyses: MediaAnalysis[];
   editReferences: EditReference[]; editPlans: EditPlan[]; editJobs: EditJob[];
-  clients: Client[]; clientStyles: ClientStyle[]; editMemory: MemoryEvent[];
+  clients: Client[]; clientStyles: ClientStyle[]; editMemory: MemoryEvent[]; batches: Batch[];
   insights: Insight[]; scripts: Script[]; renders: Render[];
   activity: Activity[]; settings: Settings;
   profiles: Profile[]; imports: ImportJob[]; spend: Spend[];

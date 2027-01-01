@@ -8,7 +8,7 @@ Roadmap to an installable Windows video editor. Branch `feat/hybrid-manual-edito
 | 2 | AI Integrations page | Done | `18a9c17` |
 | 3 | Editing memory, versioned style profiles | Done | `ef3e4ce` |
 | 4 | SQLite store, persistent jobs | Done; **the real data has not been moved** (needs the owner's yes) | `258bb24` |
-| 5 | Bulk editing, review gallery | Not started | |
+| 5 | Bulk editing, review gallery | Done, with generated footage only | HASH5 |
 | 6 | Visual and audio quality checks | Not started (a first review after each preview exists) | |
 | 7 | Electron app | Not started | |
 | 8 | Windows installer | Not started. Nothing has run natively on Windows | |
@@ -62,16 +62,32 @@ labelled "rules" in the history; unit tests did not clear `ANTHROPIC_*` from the
 
 Measured with 100 made-up videos (18 MB): reading 271 ms with `db.json`, 0.1 ms with SQLite; one change 744 ms and 8 ms.
 
+## Phase 5: many videos at once
+- **Editor, Many videos at once** (`lib/edit/batch.ts`). Each video is an ordinary project, so it uses the same plans, checks and
+  renderer, and can be opened in the editor at any time. A batch holds up to 50.
+- One heavy step at a time (`RENDER_CONCURRENCY`). Videos nearest to done go first. The next step waits while less than
+  `EDIT_MIN_FREE_MB` of memory (1200) or 2 GB of disk is free, and the page says so.
+- A failed step is tried once more, then only that video stops. Steps have keys, so none is done twice after a crash.
+- A batch does not stop at the rough cut; that is recorded as the choice of the person who started it. **Export still needs a
+  person's approval for each video, in the version they were shown.** A video changed in the editor meanwhile cannot be approved
+  from the old preview.
+- One automatic repair at most. It is undone if the result scores lower.
+- Pause, stop, try again, plan again, correct one video, remaining time from earlier jobs on this computer.
+- A company's model is used only if the person ticks it for that batch.
+- PostgreSQL needs `npm run db:migrate` (`0003_batches.sql`, adds one table). Run only on a throwaway database.
+- Left out: the cheaper delayed requests that OpenAI and Anthropic offer. They can take up to a day, and no paid request is approved.
+
 ## Test results
 2027-01-01, WSL laptop. Models, services and the transcriber were stand-ins; rendering and Windows encryption were real.
 
 | Check | Result |
 |---|---|
-| Unit tests | 169 of 169, on the SQLite store |
+| Unit tests | 173 of 173, on the SQLite store |
 | `test:e2e` / `test:editor` / `test:editor:live` / `test:editor:manual` | 48 / 40 / 39 / 42 checks, all pass |
-| `test:memory` / `test:ai` / `test:providers` / `test:ollama:mock` | 18 / 28 / 16 / 14 checks, all pass |
-| `test:db`, PostgreSQL 17 in a throwaway container | 6 of 6, including recovery after a killed process |
+| `test:batch` / `test:memory` / `test:ai` / `test:providers` / `test:ollama:mock` | 18 / 18 / 28 / 16 / 14 checks, all pass |
+| `test:db`, PostgreSQL 17 in a throwaway container | 7 of 7, including recovery after a killed process |
 | Trial move of the real `db.json`, on a copy | Read back the same; the original was not touched |
+| Least free memory during the full run, two suites at a time | 2.2 GB |
 | Typecheck, lint, build | Pass |
 | `npm audit --omit=dev` | 0 vulnerabilities |
 
@@ -79,6 +95,7 @@ Measured with 100 made-up videos (18 MB): reading 271 ms with `db.json`, 0.1 ms 
 - Prices are list prices stored in the code (OpenAI 2026-12-30, Anthropic 2026-12-10). They do not update themselves.
 - Haiku 5.5 is counted at its long-prompt price, so its cost is overstated.
 - The use of a subscription through MCP cannot be measured here.
+- Batches have run with short generated clips, at most three at once in a batch. Not yet with real footage or dozens of videos.
 - Nobody has listened to or judged the edited results yet. See PROGRESS.md for older limits.
 
 ## Needs the owner

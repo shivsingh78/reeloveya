@@ -5,7 +5,7 @@ const empty = (): Database => ({
   insights: [], scripts: [], renders: [], activity: [], profiles: [], imports: [], spend: [],
   users: [], audit: [], snapshots: [], assets: [], watches: [], aiCalls: [],
   editProjects: [], editMedia: [], editAnalyses: [], editReferences: [], editPlans: [], editJobs: [],
-  clients: [], clientStyles: [], editMemory: [],
+  clients: [], clientStyles: [], editMemory: [], batches: [],
   settings: { brandName: "MadQuick", handle: "@madquick", accent: "#8b7cf6", font: "noto", captions: "reveal", brief: "" },
 });
 export const seed = (): Database => ({ ...empty(), insights: demoInsights() });

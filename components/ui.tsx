@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { Asset, Audit, AiCall, Database, ScriptStatus, RenderStatus } from "@/lib/types";
 import type { ProviderStatus } from "@/lib/env";
 
-export type State = Omit<Database, "spend" | "users" | "aiCalls" | "audit" | "snapshots" | "assets" | "editProjects" | "editMedia" | "editAnalyses" | "editReferences" | "editPlans" | "editJobs" | "clients" | "clientStyles" | "editMemory"> & {
+export type State = Omit<Database, "spend" | "users" | "aiCalls" | "audit" | "snapshots" | "assets" | "editProjects" | "editMedia" | "editAnalyses" | "editReferences" | "editPlans" | "editJobs" | "clients" | "clientStyles" | "editMemory" | "batches"> & {
   assets: Omit<Asset, "cacheKey">[]; audit: Audit[]; snapshotCounts: Record<string, number>;
   demoProfiles: string[]; providers: ProviderStatus[]; mode: "demo" | "live";
   ai: { selected: "ollama" | "openai" | "anthropic" | "template" | "invalid"; model: string; ready: boolean; detail: string };

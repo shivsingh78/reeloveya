@@ -10,8 +10,8 @@ export const dynamic = "force-dynamic";
 export const GET = (req: Request) => guarded(req, "editor", async who => {
   await reconcileImports();
   // Accounts, the ledger and file cache keys stay on the server.
-  const { users, spend, aiCalls, audit, snapshots, editProjects, editMedia, editAnalyses, editReferences, editPlans, editJobs, clients, clientStyles, editMemory, ...db } = await repo.read();
-  void [editProjects, editMedia, editAnalyses, editReferences, editPlans, editJobs, clients, clientStyles, editMemory]; // per owner: served by /api/edit only
+  const { users, spend, aiCalls, audit, snapshots, editProjects, editMedia, editAnalyses, editReferences, editPlans, editJobs, clients, clientStyles, editMemory, batches, ...db } = await repo.read();
+  void [editProjects, editMedia, editAnalyses, editReferences, editPlans, editJobs, clients, clientStyles, editMemory, batches]; // per owner: served by /api/edit only
   const c = config();
   const month = new Date().toISOString().slice(0, 7);
   const byProvider = Object.fromEntries(["apify", "openai", "anthropic", "sarvam"].map(p => [p, spend.filter(s => s.provider === p && s.at.startsWith(month)).reduce((a, s) => a + s.usd, 0)]));

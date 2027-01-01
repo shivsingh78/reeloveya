@@ -1,6 +1,7 @@
 import { authorize, failure, json } from "@/lib/http";
 import { rateLimit } from "@/lib/auth";
 import { config } from "@/lib/env";
+import { nudge } from "@/lib/edit/batch";
 import { addMedia } from "@/lib/edit/service";
 import { AppError } from "@/lib/store";
 export const dynamic = "force-dynamic";
@@ -14,6 +15,8 @@ export async function POST(req: Request, { params }: Ctx) {
     const who = await authorize(req, "editor", config().edit.maxFileBytes);
     rateLimit(`upload:${who.id}`, 30);
     const q = new URL(req.url).searchParams;
-    return json(await addMedia(who, (await params).id, { name: q.get("name") ?? "", role: q.get("role") ?? "raw", rights: q.get("rights") === "yes" }, req.body));
+    const media = await addMedia(who, (await params).id, { name: q.get("name") ?? "", role: q.get("role") ?? "raw", rights: q.get("rights") === "yes" }, req.body);
+    if (media.role === "raw") void nudge(); // a batch may be waiting for this file
+    return json(media);
   } catch (e) { return failure(e); }
 }

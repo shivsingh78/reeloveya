@@ -18,7 +18,7 @@ const MIGRATIONS = [`
   CREATE TABLE workflow (thread TEXT PRIMARY KEY, data BLOB NOT NULL) WITHOUT ROWID;
   CREATE TABLE migrations (version INTEGER PRIMARY KEY, at TEXT NOT NULL);`];
 /** Lists that the app keeps with the newest entry first. */
-const NEWEST = new Set(["profiles", "insights", "scripts", "assets", "renders", "imports", "activity", "editProjects"]);
+const NEWEST = new Set(["profiles", "insights", "scripts", "assets", "renders", "imports", "activity", "editProjects", "batches"]);
 /** Large records that are added or replaced, never altered: even a change gets these without a copy. */
 const FIXED = new Set(["editPlans", "editAnalyses", "editMemory", "clientStyles"]);
 const KINDS = Object.entries(withDefaults({})).filter(([, v]) => Array.isArray(v)).map(([k]) => k);

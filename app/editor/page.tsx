@@ -20,7 +20,7 @@ export default function Editor() {
   }
   return (
     <>
-      <Title title="AI Video Editor" sub="Upload your own footage, describe or attach a style, and get an edited preview. Originals are never changed."><Link href="/editor/clients" className="btn">Clients and styles</Link></Title>
+      <Title title="AI Video Editor" sub="Upload your own footage, describe or attach a style, and get an edited preview. Originals are never changed."><div className="flex flex-wrap gap-2"><Link href="/editor/batches" className="btn">Many videos at once</Link><Link href="/editor/clients" className="btn">Clients and styles</Link></div></Title>
       <form onSubmit={create} className="card mb-4 flex flex-wrap items-end gap-3">
         <div className="min-w-56 flex-1"><Label text="Project name"><input className="field" value={name} onChange={e => setName(e.target.value)} maxLength={80} required /></Label></div>
         <Label text="Spoken language"><select className="field" value={language} onChange={e => setLanguage(e.target.value)}><option value="hi">Hindi or Hinglish</option><option value="en">English</option><option value="">Detect automatically</option></select></Label>

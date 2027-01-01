@@ -91,6 +91,11 @@ Code: `lib/ai/registry.ts` (providers, prices, permission), `service.ts` (the on
 Without `DATABASE_URL`, records are in `data/reeloveya.sqlite`. A folder from before that keeps using `data/db.json` until you stop
 the app and run `npm run db:sqlite` (`-- --check` first tries it on a copy, `-- --back` undoes it, `-- --backup` saves a copy).
 
+## Many videos at once
+**Editor, Many videos at once**: name the batch, add the files, and come back to the results. Videos are worked on one at a time
+and a failed one does not stop the rest. Watch each result, correct it if needed, then approve it; only approved videos are
+exported. `EDIT_MIN_FREE_MB` sets how much memory must be free before the next step starts. Code: `lib/edit/batch.ts`.
+
 ## Clients and styles
 **Editor, Clients and styles** keeps how each client's videos should look. Choose the client when you create a project. "Save
 this look for the client" takes over the look of a finished edit, and "Remember this for" under a change request decides whether
@@ -126,7 +131,7 @@ Tools: `import_video`, `analyze_video`, `get_video_analysis`, `get_timeline`, `a
 - Text on screen with a figure or a claim that was not said is refused. Each call is one version, with undo and redo.
 - No model on this computer is needed for this way of editing.
 
-Only one program may write the data folder. `npm run user:add` therefore asks you to stop the app first (JSON store).
+Only one program may write the data folder. `npm run user:add` therefore asks you to stop the app first (without `DATABASE_URL`).
 
 ## Database (optional)
 Set `DATABASE_URL` in `.env.local`, then either `npm run db:migrate` (empty) or
@@ -197,6 +202,7 @@ is not exposed. There is no approve tool.
     npm run test:editor:live                   # MCP bridges, live timeline, reconnect, consent; mocked transcriber, port 3204
     npm run test:editor:manual                 # editing by hand; port 3205
     npm run test:memory                        # clients, styles and remembered feedback; port 3207
+    npm run test:batch                         # many videos at once; port 3208
     npm run test:ai                            # AI Integrations page, stand-in services, made-up key; port 3206
     TEST_DATABASE_URL=postgres://… npx tsx --test tests/unit/edit.test.ts   # editor on PostgreSQL + pg-boss
     npm run test:providers                     # live-mode UI, fake providers, port 3201

@@ -71,6 +71,8 @@ export function config(env: Env = process.env) {
       maxDurationSec: num(env.EDIT_MAX_DURATION_SEC, 600, 7200) || 600,
       maxFiles: Math.max(1, Math.floor(num(env.EDIT_MAX_FILES, 10, 30))),
       threads: Math.max(1, Math.floor(num(env.EDIT_FFMPEG_THREADS, 4, 64))),
+      // A batch starts its next step only with this much memory free. 0 turns the check off.
+      minFreeMb: num(env.EDIT_MIN_FREE_MB, 1200, 64_000),
       // Optional local transcription. Empty means unavailable; nothing is ever downloaded.
       transcribePython: s("TRANSCRIBE_PYTHON"), transcribeModel: s("TRANSCRIBE_MODEL", "small.en"),
       transcribeTimeoutSec: num(env.TRANSCRIBE_TIMEOUT_SEC, 900, 3600) || 900,

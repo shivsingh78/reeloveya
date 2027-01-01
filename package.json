@@ -24,6 +24,7 @@
     "test:live": "tsx scripts/live-test.ts",
     "test:editor": "node tests/e2e-edit.mjs",
     "test:editor:live": "node tests/e2e-live.mjs",
+    "test:batch": "node tests/e2e-batch.mjs",
     "test:memory": "node tests/e2e-memory.mjs",
     "test:ai": "node tests/e2e-ai.mjs",
     "test:editor:manual": "node tests/e2e-manual.mjs",

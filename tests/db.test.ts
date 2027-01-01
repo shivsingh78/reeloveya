@@ -128,6 +128,25 @@ test("clients, styles and the notebook persist; a database without their tables 
   await old.end();
 });
 
+test("batches persist, and a database without their table still serves the rest", async () => {
+  const { actBatch, createBatch, listBatches, viewBatch } = await import("../lib/edit/batch");
+  const who = { id: "owner", email: "o@test", role: "approver" as const };
+  const b = await createBatch(who, { name: "Stored" });
+  await actBatch(who, b.id, { action: "pause" });
+  const two = await Promise.all([1, 2].map(() => actBatch(who, b.id, { action: "add", name: "one.mp4", key: "same" }))) as { id: string }[];
+  assert.equal(two[0].id, two[1].id, "the same file added twice at once is one video");
+  await repo.close();
+  const v = await viewBatch(who, b.id);
+  assert.deepEqual([v.status, v.items.length, v.items[0].status], ["paused", 1, "uploading"]);
+  const old = new pg.Client(url); await old.connect();
+  await old.query("ALTER TABLE batches RENAME TO batches_away"); await repo.close();
+  const fresh = postgresRepository(url), db = await fresh.read();
+  assert.ok(db.editProjects.length && !db.batches.length);
+  await fresh.close();
+  await old.query("ALTER TABLE batches_away RENAME TO batches"); await old.end();
+  assert.equal((await listBatches(who)).length, 1);
+});
+
 test("work that another copy of the app is doing is left alone until that copy falls silent", async () => {
   const { reconcileEdits } = await import("../lib/edit/jobs");
   const beat = (ago: number) => repo.update(db => {

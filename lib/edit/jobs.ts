@@ -363,11 +363,12 @@ function unmoved(db: Database, job: EditJob): true {
   return true;
 }
 type Listener = (projectId: string) => unknown;
-const hooks = globalThis as unknown as { rvJobListener?: Listener };
-/** The workflow is told when a job ends, so it can take its next step. */
-export const onJobEnd = (listener: Listener) => { hooks.rvJobListener = listener; };
+const hooks = globalThis as unknown as { rvJobListeners?: Map<string, Listener> };
+const listeners = () => (hooks.rvJobListeners ??= new Map());
+/** The workflow and the batches are told when a job ends, so they can take their next step. */
+export const onJobEnd = (name: string, listener: Listener) => void listeners().set(name, listener);
 
-const tell = (projectId: string) => void Promise.resolve(hooks.rvJobListener?.(projectId)).catch(e => console.error("workflow step failed", e?.message));
+const tell = (projectId: string) => { for (const l of listeners().values()) void Promise.resolve().then(() => l(projectId)).catch(e => console.error("workflow step failed", e?.message)); };
 
 const execute = (id: string) => asJob(id, signal => runJob(id, signal));
 async function runJob(id: string, signal: AbortSignal) {
