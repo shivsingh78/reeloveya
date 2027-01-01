@@ -7,7 +7,7 @@ Roadmap to an installable Windows video editor. Branch `feat/hybrid-manual-edito
 | 1 | AI provider interface | Done with stand-in services; **no real service has been called** | `18a9c17` |
 | 2 | AI Integrations page | Done | `18a9c17` |
 | 3 | Editing memory, versioned style profiles | Done | `ef3e4ce` |
-| 4 | SQLite store, persistent jobs | Done; **the real data has not been moved** (needs the owner's yes) | @SQL@ |
+| 4 | SQLite store, persistent jobs | Done; **the real data has not been moved** (needs the owner's yes) | `258bb24` |
 | 5 | Bulk editing, review gallery | Not started | |
 | 6 | Visual and audio quality checks | Not started (a first review after each preview exists) | |
 | 7 | Electron app | Not started | |
