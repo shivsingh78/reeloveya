@@ -74,7 +74,7 @@ export function config(env: Env = process.env) {
       // A batch starts its next step only with this much memory free. 0 turns the check off.
       minFreeMb: num(env.EDIT_MIN_FREE_MB, 1200, 64_000),
       // Optional local transcription. Empty means unavailable; nothing is ever downloaded.
-      transcribePython: s("TRANSCRIBE_PYTHON"), transcribeModel: s("TRANSCRIBE_MODEL", "small.en"),
+      transcribePython: s("TRANSCRIBE_PYTHON"), transcribeModel: s("TRANSCRIBE_MODEL", prefs.speechModel ?? (env.REELOVEYA_DESKTOP === "1" ? "" : "small.en")),
       transcribeTimeoutSec: num(env.TRANSCRIBE_TIMEOUT_SEC, 900, 3600) || 900,
     },
     mcpEnabled: set("MCP_ENABLED") ? flag(env.MCP_ENABLED) : !!prefs.mcp,

@@ -36,8 +36,18 @@ export function look(db: Database): Seen {
   return { projects, jobs: new Map(db.editJobs.map(j => [j.id, { projectId: j.projectId, kind: j.kind, status: j.status, progress: j.progress, version: j.planVersion }])) };
 }
 
+/** The desktop program shows progress on the taskbar and says when something is ready. It learns kinds and ids only. */
+function tellDesktop(before: Seen, after: Seen) {
+  if (process.env.REELOVEYA_DESKTOP !== "1" || !process.send) return;
+  const active = (s: string) => s === "queued" || s === "running";
+  const ended = [...after.jobs].filter(([id, j]) => active(before.jobs.get(id)?.status ?? "") && ["completed", "failed"].includes(j.status)).map(([, j]) => ({ kind: j.kind, ok: j.status === "completed", project: j.projectId }));
+  const changed = ended.length || [...after.jobs].some(([id, j]) => before.jobs.get(id)?.status !== j.status);
+  if (changed) process.send({ type: "jobs", busy: [...after.jobs.values()].filter(j => active(j.status)).length, ended });
+}
+
 /** Compares two looks and tells the watchers. Called after the change is saved, from the one place that saves. */
 export function announce(before: Seen, after: Seen) {
+  tellDesktop(before, after);
   const send = (type: LiveType, projectId: string, data: LiveEvent["data"]) => {
     const e: LiveEvent = { id: `${live.boot}-${++live.seq}`, type, projectId, at: new Date().toISOString(), data };
     for (const l of [...(live.listeners.get(projectId) ?? [])]) try { l(e); } catch (x: any) { console.error("live listener failed:", x?.message); }

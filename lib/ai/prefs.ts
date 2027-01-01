@@ -17,6 +17,8 @@ export interface AiPrefs {
   mcp?: boolean; mediaDirs?: string[];
   keys: Partial<Record<Cloud, { vault: string; at: string }>>;
   checks: Partial<Record<AiId, Check>>;
+  /** The folder of the speech model chosen in the desktop app. */
+  speechModel?: string; setupDone?: boolean;
   agent?: { name: string; tool: string; at: string };
 }
 const empty = (): AiPrefs => ({ models: {}, prices: {}, keys: {}, checks: {} });

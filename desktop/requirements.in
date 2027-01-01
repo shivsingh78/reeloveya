@@ -1,0 +1,6 @@
+faster-whisper==1.2.1
+opencv-python-headless==4.14.0.94
+numpy==2.6.0
+av==19.1.0
+ctranslate2==4.9.5
+onnxruntime==1.32.0

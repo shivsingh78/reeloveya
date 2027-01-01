@@ -13,7 +13,9 @@ export function transcriptionProblem(language = ""): string {
   const { transcribePython: python, transcribeModel: model } = config().edit;
   if (!python) return "Transcription is not configured (TRANSCRIBE_PYTHON is empty)";
   if (!existsSync(python)) return "TRANSCRIBE_PYTHON does not point to a file";
-  if (language && language !== "en" && model.endsWith(".en")) return `${ENGLISH_ONLY}: ${model} cannot hear Hindi or Hinglish. Set TRANSCRIBE_MODEL to a multilingual model, such as large-v3-turbo, or set the spoken language to English`;
+  if (!model) return "No speech model has been chosen. Choose one under Setup";
+  if (path.isAbsolute(model) && !existsSync(path.join(model, "model.bin"))) return "The speech model is no longer in its folder. Choose one under Setup";
+  if (language && language !== "en" && model.endsWith(".en")) return `${ENGLISH_ONLY}: ${path.basename(model)} cannot hear Hindi or Hinglish. Set TRANSCRIBE_MODEL to a multilingual model, such as large-v3-turbo, or set the spoken language to English`;
   return "";
 }
 

@@ -71,7 +71,7 @@ export async function overview(who: Principal) {
     recent: calls.slice(-15).reverse().map(({ id, at, task, provider, model, inputTokens, outputTokens, usd, ok, error, ms }) => ({ id, at, task, provider, model, inputTokens, outputTokens, usd, ok, error, ms })),
     mcp: {
       enabled: c.mcpEnabled, token, dirs: dirs.map(d => ({ path: d, found: folder(d) })), seen: prefs.agent ?? null,
-      commands: { program: path.join(process.cwd(), "node_modules", ".bin", "tsx"), script: path.join(process.cwd(), "scripts", "mcp.ts"), wsl: !!process.env.WSL_DISTRO_NAME, folder: dir() },
+      commands: { program: process.env.REELOVEYA_MCP_PROGRAM || path.join(process.cwd(), "node_modules", ".bin", "tsx"), script: process.env.REELOVEYA_MCP_SCRIPT || path.join(process.cwd(), "scripts", "mcp.ts"), wsl: !!process.env.WSL_DISTRO_NAME, folder: dir() },
     },
   };
 }

@@ -1,0 +1,86 @@
+{
+ "appId": "in.madquick.reeloveya",
+ "productName": "Reeloveya",
+ "copyright": "MadQuick Private Limited",
+ "electronVersion": "45.8.3",
+ "electronDist": "../stage/electron",
+ "directories": {
+  "app": "../stage/app",
+  "output": "../release"
+ },
+ "files": [
+  "**/*"
+ ],
+ "asar": true,
+ "npmRebuild": false,
+ "compression": "normal",
+ "electronLanguages": [
+  "en-US",
+  "en-GB",
+  "hi"
+ ],
+ "extraResources": [
+  {
+   "from": "../stage/server",
+   "to": "server",
+   "filter": [
+    "**/*"
+   ]
+  },
+  {
+   "from": "../stage/server/node_modules",
+   "to": "server/node_modules",
+   "filter": [
+    "**/*"
+   ]
+  },
+  {
+   "from": "../stage/bin",
+   "to": "bin",
+   "filter": [
+    "**/*"
+   ]
+  },
+  {
+   "from": "../stage/LICENSES",
+   "to": "LICENSES",
+   "filter": [
+    "**/*"
+   ]
+  }
+ ],
+ "electronFuses": {
+  "runAsNode": false,
+  "enableNodeOptionsEnvironmentVariable": false,
+  "enableNodeCliInspectArguments": false,
+  "enableCookieEncryption": true,
+  "enableEmbeddedAsarIntegrityValidation": true,
+  "onlyLoadAppFromAsar": true,
+  "grantFileProtocolExtraPrivileges": false
+ },
+ "win": {
+  "target": [
+   {
+    "target": "nsis",
+    "arch": [
+     "x64"
+    ]
+   }
+  ],
+  "icon": "../stage/icon.ico",
+  "artifactName": "Reeloveya-Setup-${version}.exe"
+ },
+ "nsis": {
+  "oneClick": false,
+  "perMachine": false,
+  "allowElevation": false,
+  "allowToChangeInstallationDirectory": false,
+  "deleteAppDataOnUninstall": false,
+  "createDesktopShortcut": true,
+  "createStartMenuShortcut": true,
+  "shortcutName": "Reeloveya",
+  "differentialPackage": false,
+  "runAfterFinish": true
+ },
+ "publish": null
+}

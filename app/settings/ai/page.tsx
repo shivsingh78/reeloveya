@@ -1,4 +1,5 @@
 "use client";
+import { desktop as shell } from "@/components/desktop";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Label, Loading, Title } from "@/components/ui";
@@ -141,7 +142,7 @@ function Apps({ data, off, act, patch }: { data: Data; off: boolean; act: (a: st
     {data.fixed.mcp && <p className="text-xs text-mute">Set by MCP_ENABLED on the server.</p>}
     <form className="space-y-2" onSubmit={e => { e.preventDefault(); void patch({ mediaDirs: dirs.split("\n").map(x => x.trim()).filter(Boolean) }); }}>
       <Label text="Folders an AI app may import from, one on each line"><textarea className="field" rows={2} value={dirs} disabled={off || data.fixed.mediaDirs} onChange={e => setDirs(e.target.value)} /></Label>
-      {data.fixed.mediaDirs ? <p className="text-xs text-mute">Set by MCP_MEDIA_DIRS on the server.</p> : <button className="btn" disabled={off}>Save folders</button>}
+      {data.fixed.mediaDirs ? <p className="text-xs text-mute">Set by MCP_MEDIA_DIRS on the server.</p> : <div className="flex flex-wrap gap-2"><button className="btn" disabled={off}>Save folders</button>{shell() && <button type="button" className="btn" disabled={off} onClick={async () => { const p = await shell()!.pickFolder("media"); if (p) setDirs(x => [...x.split("\n").filter(Boolean), p].join("\n")); }}>Choose a folder</button>}</div>}
     </form>
     <details><summary className="cursor-pointer">How to connect an app</summary><div className="mt-2 space-y-2 text-xs">
       <p>Claude Code:</p><pre className="overflow-x-auto rounded-lg bg-bg p-2">{`claude mcp add --scope user reeloveya -- "${c.program}" "${c.script}"`}</pre>
