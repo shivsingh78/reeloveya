@@ -21,11 +21,11 @@ export function writeToken(userId: string) {
 
 /** A web page can never pass: browsers add headers that the bridge does not send, and pages cannot read the token. */
 export async function agentPrincipal(req: Request): Promise<Principal> {
-  if (!config().mcpEnabled) throw new AppError("The MCP connection is off. Set MCP_ENABLED=true and restart the app.", 403);
+  if (!config().mcpEnabled) throw new AppError("The MCP connection is off. Switch it on in Reeloveya under Settings, AI Integrations.", 403);
   if (["origin", "sec-fetch-site", "cookie"].some(h => req.headers.has(h))) throw new AppError("This address is not for browsers", 403);
   const given = Buffer.from(/^Bearer (\S{20,200})$/.exec(req.headers.get("authorization") ?? "")?.[1] ?? ""), file = tokenFile();
   const known = Buffer.from(existsSync(file) ? readFileSync(file, "utf8").trim() : "");
-  if (!known.length || given.length !== known.length || !timingSafeEqual(given, known)) throw new AppError("The MCP token is missing or wrong. Run: npm run mcp:token", 401);
+  if (!known.length || given.length !== known.length || !timingSafeEqual(given, known)) throw new AppError("The MCP token is missing or wrong. Create one in Reeloveya under Settings, AI Integrations", 401);
   const userId = known.toString().split(".")[0], users = (await repo.read()).users;
   const user = users.find(u => u.id === userId) ?? (userId === "local" && !users.length && config().mode === "demo" ? { id: "local", email: "local demo" } : undefined);
   if (!user) throw new AppError("The account of this MCP token no longer exists. Run: npm run mcp:token", 401);
@@ -38,7 +38,7 @@ const inside = (dir: string, file: string) => { const r = path.relative(dir, fil
  *  so it cannot be exchanged for another in between. */
 export async function openAllowed(asked: string): Promise<{ handle: FileHandle; name: string }> {
   const dirs = config().mcpMediaDirs;
-  if (!dirs.length) throw new AppError("No folder is approved for import. The owner sets MCP_MEDIA_DIRS, for example /home/me/Videos, and restarts the app.", 403);
+  if (!dirs.length) throw new AppError("No folder is approved for import. The owner approves one in Reeloveya under Settings, AI Integrations.", 403);
   const drive = /^([A-Za-z]):[\\/](.*)$/.exec(asked), file = drive ? `/mnt/${drive[1].toLowerCase()}/${drive[2].replaceAll("\\", "/")}` : asked;
   if (!path.isAbsolute(file) || file.includes("\0")) throw new AppError("Give the full path of the file");
   // The same answer for "outside" and "not there", so the disk cannot be explored through this.

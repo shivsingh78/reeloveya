@@ -16,7 +16,7 @@ export async function runAgent(request: string, w: Workspace, note: (t: string) 
   let history = `timeline:\n${runTool(w, blank("timeline"))}`, model = "", summary = "";
   for (let step = 0; step < MAX_STEPS; step++) {
     await note(`Editing agent, step ${step + 1}`);
-    const result = await runTask("agent", `Carry out the request.\n${data({ request: request.slice(0, 500), results: history.slice(-3500) })}`, { provider: llm });
+    const result = await runTask("agent", `Carry out the request.\n${data({ request: request.slice(0, 500), results: history.slice(-3500) })}`, { provider: llm, project: w.ctx.brief });
     model = result.model;
     summary = result.value.summary;
     const calls = result.value.calls.filter(c => { const k = JSON.stringify(c); if (seen.has(k)) return false; seen.add(k); return true; });

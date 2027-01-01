@@ -70,6 +70,23 @@ To measure one recording end to end without corrections, use `scripts/measure-ed
 Previews are 540p. Exports are 1080p, or 4K for a 16:9 project from 4K footage. A reference link is stored but
 never downloaded. There is no visual model, so the editor does not know what is on screen.
 
+## AI Integrations
+**Settings, AI Integrations** decides who helps: nobody (rules), Ollama on this computer, or OpenAI or Anthropic with an API
+key. Editing by hand never asks a model, and nothing switches from one service to another by itself.
+
+- **Keys** are kept by Windows Data Protection (also from WSL) or the Linux desktop keyring, never in plain text, and are never
+  sent to the browser. Where neither exists, use the server's environment.
+- **Money:** a monthly budget, a limit for one request and a number of requests per day. The highest possible cost is set
+  aside before each request. Without a budget nothing paid is sent. Paid services also need `APP_MODE=live`.
+- **Words:** a paid service may help with a video only when paid help is switched on and the owner of that project has allowed
+  that company, under **AI access** in the editor. The transcript, the brief and picture names are sent; video, sound and
+  stills are not.
+- **Status** shows what was seen: key saved, key accepted, or this model answered. "Ask the model" is a real, paid request.
+- **Subscriptions** (Claude, ChatGPT) work only through the company's own app, connected by MCP as below.
+
+Code: `lib/ai/registry.ts` (providers, prices, permission), `service.ts` (the one way to ask a model), `vault.ts` (keys),
+`prefs.ts` (`ai-settings.json` in the data folder), `integrations.ts` (the page). To add a provider, implement `LlmProvider`.
+
 ## Edit with your own AI app (MCP prototype)
 Claude Code, Claude Desktop or another MCP client makes the creative decisions; Reeloveya keeps the project and does the
 video work here. Keep the project open in the browser: the timeline changes as the AI app edits, without a reload.
@@ -77,8 +94,9 @@ video work here. Keep the project open in the browser: the timeline changes as t
     AI app -- stdio --> scripts/mcp.ts -- this computer only, with a token --> Reeloveya --> store, FFmpeg, Whisper, HyperFrames
     open editor <-- live events (reload the stored state on each, and after every reconnect) -- Reeloveya
 
-1. In `.env.local` set `MCP_ENABLED=true` and `MCP_MEDIA_DIRS=/folder/with/your/videos`, then restart the app.
-2. `npm run mcp:token -- you@company` once. The token is saved for your computer account only and is not shown.
+1. Under **Settings, AI Integrations**, switch the connection on and approve a folder with videos. (Or set `MCP_ENABLED=true` and
+   `MCP_MEDIA_DIRS` in `.env.local` and restart.)
+2. Press **Create token** there, or run `npm run mcp:token -- you@company` once. The token is saved for your computer account only and is not shown.
 3. Connect the AI app, with the full path of this folder:
 
         claude mcp add --scope user reeloveya -- /path/to/Reeloveya/node_modules/.bin/tsx /path/to/Reeloveya/scripts/mcp.ts
@@ -88,7 +106,7 @@ video work here. Keep the project open in the browser: the timeline changes as t
         { "mcpServers": { "reeloveya": { "command": "wsl.exe", "args": ["-e", "bash", "-lc", "exec /path/to/Reeloveya/node_modules/.bin/tsx /path/to/Reeloveya/scripts/mcp.ts"] } } }
 
 4. Ask, for example: "Import /folder/video.mp4 with Reeloveya and make a 30 second reel." Open the link it gives you and
-   choose under **AI app access** what it may read.
+   choose under **AI access** what it may read.
 
 Tools: `import_video`, `analyze_video`, `get_video_analysis`, `get_timeline`, `apply_timeline_operations`, `render_preview`,
 `get_job_status`, `cancel_job`. A change to the timeline is saved at once and renders nothing; a preview is made when asked.
@@ -168,6 +186,8 @@ is not exposed. There is no approve tool.
     npm run build && npm run test:e2e          # demo mode, port 3200
     npm run test:editor                        # editor in the browser: revisions, approval, export; mocked model and transcriber, port 3203
     npm run test:editor:live                   # MCP bridges, live timeline, reconnect, consent; mocked transcriber, port 3204
+    npm run test:editor:manual                 # editing by hand; port 3205
+    npm run test:ai                            # AI Integrations page, stand-in services, made-up key; port 3206
     TEST_DATABASE_URL=postgres://… npx tsx --test tests/unit/edit.test.ts   # editor on PostgreSQL + pg-boss
     npm run test:providers                     # live-mode UI, fake providers, port 3201
     npm run test:ollama:mock                   # Ollama workflow, mocked model, port 3202

@@ -13,7 +13,7 @@ interface Detail {
   analyses: (Omit<MediaAnalysis, "frames"> & { frames: { t: number }[] })[];
   references: EditReference[]; /** the newest version whole, earlier ones by name */ plans: [EditPlan, ...PlanSummary[]] | []; jobs: EditJob[];
   observations: { id: string; topic: string; analysed: boolean }[];
-  capabilities: Record<"transcription" | "visual", { available: boolean; detail: string }>;
+  capabilities: Record<"transcription" | "visual", { available: boolean; detail: string }> & { cloud: { provider: "openai" | "anthropic" | null; problem: string } };
   limits: { maxFileMb: number; maxDurationSec: number; maxFiles: number };
 }
 interface Flow { status: "idle" | "working" | "awaiting_approval" | "paused" | "cancelled" | "exported"; step?: string; version?: number; error?: string; progress?: string; stage?: "rough" | "edit" }
@@ -87,6 +87,7 @@ export default function Workspace() {
   if (!data || !flow) return msg ? <Alert>{msg}</Alert> : <Loading />;
   const head = data.plans[0], all: PlanSummary[] = data.plans, restored = (v?: number): PlanSummary | undefined => { let p = all.find(x => x.version === v); while (p?.restores) p = all.find(x => x.version === p!.restores); return p; };
   const raw = data.media.filter(m => m.role === "raw");
+  const cloud = data.capabilities.cloud.provider;
   const plan = version === newest ? data.plans[0] : version === undefined ? undefined : earlier[version] ?? data.plans[0];
   const done = (kind: "preview" | "export", v?: number) => data.jobs.find(j => j.kind === kind && j.planVersion === v && j.status === "completed");
   const preview = done("preview", version), exported = done("export", version);
@@ -360,7 +361,10 @@ export default function Workspace() {
       {plan && <div className="mt-4">{footage}</div>}
 
       <section className="card mt-4 space-y-3 text-sm">
-        <h2 className="font-medium">AI app access</h2>
+        <h2 className="font-medium">AI access</h2>
+        {cloud && <label className="flex items-start gap-2"><input type="checkbox" className="mt-1" disabled={pending} checked={data.project.cloud?.provider === cloud} onChange={e => act(() => api(`${base}/sharing`, { method: "POST", body: { cloud: e.target.checked ? cloud : "" } }))} />
+          <span>Let Reeloveya ask {cloud === "openai" ? "OpenAI" : "Anthropic"} about this project<span className="block text-xs text-mute">Sent when you ask for a plan, scenes or a change in words: the transcript, the brief and the names of pictures. Never video, sound or stills. Each request is paid from the budget.{data.capabilities.cloud.problem && ` Not ready: ${data.capabilities.cloud.problem}.`}</span></span></label>}
+        <h3 className="font-medium">Your own AI app</h3>
         <p className="text-mute">Your own AI app, such as Claude, can edit this timeline through the Reeloveya MCP connection. Video and sound never leave this computer. What you allow here is sent to that app and to the company that runs it.</p>
         <form key={JSON.stringify(data.project.sharing ?? "")} className="space-y-2" onSubmit={submit(v => act(() => api(`${base}/sharing`, { method: "POST", body: { text: v.text === "on", frames: v.frames === "on" } })))}>
           <label className="flex items-start gap-2"><input type="checkbox" name="text" className="mt-1" defaultChecked={!!data.project.sharing?.text} />Share the transcript, the brief and file names. Without this an AI app cannot edit.</label>

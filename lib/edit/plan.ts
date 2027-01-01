@@ -3,6 +3,7 @@ import { pauseCuts } from "./pauses.ts";
 import { z } from "zod";
 import { runTask } from "../ai/service.ts";
 import { data as block } from "../ai/prompts.ts";
+import { editingProblem, NAMES } from "../ai/registry.ts";
 import { aiChoice } from "../env.ts";
 import type { LlmProvider } from "../ai/provider.ts";
 import { AppError } from "../store.ts";
@@ -153,7 +154,7 @@ export function fallbackChoice(segments: Segment[], style: Characteristics): Cho
   };
 }
 
-export interface Brief { context?: string; instructions?: string; targetSec?: number; brand?: string }
+export interface Brief { context?: string; instructions?: string; targetSec?: number; brand?: string; id?: string; cloud?: { provider: string } }
 
 /** Divides a long take at sentence ends or pauses, so framing can change without touching the sound. */
 function splitLong(s: Segment, analysis: MediaAnalysis, every: number): Segment[] {
@@ -257,11 +258,12 @@ export async function makePlan(input: { projectId: string; aspect: Aspect; sourc
   const skipped: Dropped[] = all.filter(u => !units.includes(u)).map(u => ({ mediaId: u.mediaId, start: u.start, end: u.end, reason: "not selected" }));
   for (const r of input.refs) if (r.status !== "usable") limitations.push(`Reference not used, ${r.label}: ${r.limitations[0] ?? "unavailable"}`);
   let choice = fallbackChoice(units, style);
+  const by = aiChoice();
   let planner: EditPlan["planner"] = { source: "fallback", ms: 0, note: "" };
   const ai: AiReport = { calls: 0, asked: 1, accepted: 0, retried: 0, failures: [], fallback: [] };
 
   if (input.rulesOnly) planner.note = "First timeline by rules: pauses and false starts removed. No model was asked.";
-  else if (aiChoice() !== "ollama") planner.note = "Rule-based plan: AI_PROVIDER is not ollama, so no model was asked.";
+  else if (editingProblem(brief)) planner.note = `Rule-based plan, no model was asked: ${editingProblem(brief)}.`.slice(0, 300);
   else try {
     // Keep the prompt short: CPU inference. Long footage gets a style decision only.
     // Which parts to keep is only the model's to choose when there is a target length. Otherwise everything stays, so it
@@ -276,7 +278,7 @@ export async function makePlan(input: { projectId: string; aspect: Aspect; sourc
     const total = units.reduce((n, s) => n + s.end - s.start, 0);
     const kept = (ids: string[]) => units.filter(s => ids.includes(s.id)).reduce((n, s) => n + s.end - s.start, 0);
     ai.calls++;
-    const result = await runTask("editplan", `Plan this edit.\n${block(request)}`, { provider: llm });
+    const result = await runTask("editplan", `Plan this edit.\n${block(request)}`, { provider: llm, project: brief });
     const v = result.value;
     // Unknown and repeated ids are left out rather than costing another call. Too short a list is not used at all.
     const listed = choosing ? units.filter(s => v.keep.includes(s.id)).map(s => s.id) : [];
@@ -288,10 +290,10 @@ export async function makePlan(input: { projectId: string; aspect: Aspect; sourc
       captionPosition: style.captionPosition ?? choice.captionPosition, captionSize: style.captionSize ?? v.captionSize,
       transition: style.transition ?? v.transition, zoom: style.zoom ?? (style.pace === "fast" ? "punch" : v.zoom),
     };
-    planner = { source: "ollama", model: result.model, ms: 0, note: v.rationale };
+    planner = { source: result.source, model: result.model, ms: 0, note: v.rationale };
     ai.accepted = 1;
   } catch (e: any) {
-    planner.note = `Rule-based plan because the local model failed: ${String(e?.message).slice(0, 200)}`;
+    planner.note = `Rule-based plan because ${by === "ollama" || by === "template" || by === "invalid" ? "the local model" : NAMES[by]} failed: ${String(e?.message).slice(0, 200)}`;
     ai.failures.push(String(e?.message).slice(0, 200));
     limitations.unshift(planner.note);
   }

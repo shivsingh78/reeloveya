@@ -15,7 +15,7 @@ export function keyword(text: string): string | undefined {
 
 export const wordsOf = cueWords;
 
-export interface Context { brief?: Pick<EditProject, "context" | "instructions" | "brand">; assets: EditMedia[] }
+export interface Context { brief?: Pick<EditProject, "context" | "instructions" | "brand"> & Partial<Pick<EditProject, "id" | "cloud">>; assets: EditMedia[] }
 
 /** Uploaded pictures whose file name is said in these words. */
 export function namedPictures(cues: Cue[], assets: EditMedia[]): string[] {

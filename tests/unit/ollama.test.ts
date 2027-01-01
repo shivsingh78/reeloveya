@@ -94,7 +94,7 @@ test("provider switching keeps the old default and the paid controls", async () 
   assert.match((await createScript({ topic: "T", language: "english", duration: 10 })).provider, /no AI model/);
   assert.equal(mock.requests.length, 0);
   set({ AI_PROVIDER: "openai" });
-  await assert.rejects(createScript({ topic: "T", language: "english", duration: 10 }), /OPENAI_ENABLED/);
+  await assert.rejects(createScript({ topic: "T", language: "english", duration: 10 }), /No API key is saved/);
   set({ AI_PROVIDER: "openai", APP_MODE: "live", OPENAI_ENABLED: "true", OPENAI_API_KEY: "k" });
   await assert.rejects(createScript({ topic: "T", language: "english", duration: 10 }), /MONTHLY_API_BUDGET_USD/);
   set({ AI_PROVIDER: "olama" });

@@ -2,6 +2,7 @@ import { guarded } from "@/lib/http";
 import { demoProfiles } from "@/lib/demo";
 import { repo } from "@/lib/store";
 import { aiChoice, config, providerProblem, providerStatuses } from "@/lib/env";
+import { engine } from "@/lib/ai/registry";
 import { ollamaHealth } from "@/lib/ai/ollama";
 import { apifyStatus, reconcileImports } from "@/lib/apify/imports";
 import { monthSpend } from "@/lib/billing";
@@ -13,12 +14,12 @@ export const GET = (req: Request) => guarded(req, "editor", async who => {
   void [editProjects, editMedia, editAnalyses, editReferences, editPlans, editJobs]; // per owner: served by /api/edit only
   const c = config();
   const month = new Date().toISOString().slice(0, 7);
-  const byProvider = Object.fromEntries(["apify", "openai", "sarvam"].map(p => [p, spend.filter(s => s.provider === p && s.at.startsWith(month)).reduce((a, s) => a + s.usd, 0)]));
+  const byProvider = Object.fromEntries(["apify", "openai", "anthropic", "sarvam"].map(p => [p, spend.filter(s => s.provider === p && s.at.startsWith(month)).reduce((a, s) => a + s.usd, 0)]));
   const selected = aiChoice(c);
   const local = await ollamaHealth();
   const ai = selected === "ollama"
     ? { selected, model: c.ollama.model, ready: local.running && local.modelInstalled, detail: local.detail }
-    : { selected, model: selected === "openai" ? c.openai.scriptModel : "", ready: selected === "openai" && !providerProblem("openai", c), detail: "" };
+    : selected === "openai" || selected === "anthropic" ? { selected, model: engine(selected, "script").models[0], ready: !providerProblem(selected, c), detail: "" } : { selected, model: "", ready: false, detail: "" };
   const ollama = {
     id: "ollama", name: "Ollama (local AI)",
     state: selected !== "ollama" ? "disabled" as const : ai.ready ? "configured" as const : "unavailable" as const,

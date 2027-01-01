@@ -33,6 +33,9 @@ export async function authorize(req: Request, role: Role = "editor", maxBytes = 
   const who = user ?? (open ? { id: "local", email: "local demo", role: "approver" as Role, open: true } : null);
   if (!who) throw new AppError("Sign in to continue", 401);
   if (role === "approver" && who.role !== "approver") throw new AppError("Only an approver can do this", 403);
+  // Another website may not act here through the browser of somebody who has this app open.
+  const from = req.method === "GET" ? null : req.headers.get("origin");
+  if (from && from !== "null" ? URL.parse(from)?.host !== req.headers.get("host") : from === "null") throw new AppError("This request came from another website", 403);
   if (req.method !== "GET") rateLimit(`write:${who.id}`, 90);
   if (Number(req.headers.get("content-length") ?? 0) > maxBytes) throw new AppError("Upload is too large", 413);
   return who;

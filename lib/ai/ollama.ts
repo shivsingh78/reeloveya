@@ -2,7 +2,7 @@
 import { request } from "node:http";
 import { config } from "../env.ts";
 import { AppError } from "../store.ts";
-import { LlmError, type LlmProvider } from "./provider.ts";
+import { cancelled, LlmError, type LlmProvider } from "./provider.ts";
 
 export function loopbackUrl(value: string): URL {
   let u: URL | undefined;
@@ -53,12 +53,13 @@ export function ollamaProvider(o: OllamaOptions, fetcher: typeof fetch = post): 
   return {
     name: "ollama",
     complete: req => oneAtATime(async () => {
+      if (req.signal?.aborted) throw cancelled(false); // while it waited for its turn
       const url = new URL("/api/chat", loopbackUrl(o.baseUrl));
       let res: Response, data: any;
       const began = Date.now();
       try {
         res = await fetcher(url.href, {
-          method: "POST", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(o.timeoutSec * 1000),
+          method: "POST", redirect: "error", cache: "no-store", signal: req.signal ? AbortSignal.any([req.signal, AbortSignal.timeout(o.timeoutSec * 1000)]) : AbortSignal.timeout(o.timeoutSec * 1000),
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             model: req.model, stream: true, think: false, format: req.schema,
@@ -73,13 +74,14 @@ export function ollamaProvider(o: OllamaOptions, fetcher: typeof fetch = post): 
         // Streamed, so a slow generation is not cut off by the client's wait for a first reply.
         data = collect(await res.text());
       } catch (e: any) {
+        if (req.signal?.aborted) throw cancelled(false);
         if (["TimeoutError", "AbortError"].includes(e?.name) || /TIMEOUT|ETIMEDOUT/.test(e?.cause?.code ?? e?.code ?? "")) {
           const waited = Math.min(o.timeoutSec, Math.max(1, Math.round((Date.now() - began) / 1000)));
-          throw new LlmError(`Ollama took longer than ${waited} seconds with ${req.model}. The model may be too large for this computer's free memory: set OLLAMA_MODEL to a smaller one, close other programs, or raise OLLAMA_TIMEOUT_SEC.`);
+          throw new LlmError(`Ollama took longer than ${waited} seconds with ${req.model}. The model may be too large for this computer's free memory: set OLLAMA_MODEL to a smaller one, close other programs, or raise OLLAMA_TIMEOUT_SEC.`, false, false, "timeout");
         }
         // A dropped connection means the server was there and died; anything else means it was not reachable.
         if (["ECONNRESET", "UND_ERR_SOCKET"].includes(e?.cause?.code ?? e?.code)) throw new LlmError("Ollama stopped while running the model, usually because there is not enough free memory.");
-        throw new LlmError(`Ollama is not running at ${url.origin}. Start it with: ollama serve`);
+        throw new LlmError(`Ollama is not running at ${url.origin}. Start it with: ollama serve`, false, false, "offline");
       }
       if (res.status === 404) throw new LlmError(`The model ${req.model} is not downloaded. Run: ollama pull ${req.model}`);
       if (!res.ok) throw new LlmError(`Ollama error: ${String(data?.error ?? `HTTP ${res.status}`).slice(0, 200)}`);

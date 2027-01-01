@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Alert, api, Label, Loading, Title, useData } from "@/components/ui";
 import type { Settings } from "@/lib/types";
@@ -53,8 +54,8 @@ export default function SettingsPage() {
           {!approver && <p className="text-xs text-mute">Only an approver can change the brand kit.</p>}
         </form>
         <section className="card">
-          <h2 className="mb-2 font-medium">Providers, {data.mode} mode</h2>
-          <p className="text-xs text-mute">Selected AI writer: {data.ai.selected === "ollama" ? `Ollama, ${data.ai.model}` : data.ai.selected === "openai" ? `OpenAI, ${data.ai.model}` : data.ai.selected === "template" ? "Template" : "Invalid AI_PROVIDER value"}</p>
+          <div className="mb-2 flex items-center justify-between gap-3"><h2 className="font-medium">Providers, {data.mode} mode</h2><Link className="btn" href="/settings/ai">AI Integrations</Link></div>
+          <p className="text-xs text-mute">Selected AI writer: {data.ai.selected === "ollama" ? `Ollama, ${data.ai.model}` : data.ai.selected === "openai" ? `OpenAI, ${data.ai.model}` : data.ai.selected === "anthropic" ? `Anthropic, ${data.ai.model}` : data.ai.selected === "template" ? "Template" : "Invalid AI_PROVIDER value"}</p>
           <ul className="divide-y divide-line">
             {data.providers.map(p => <li key={p.id} className="flex justify-between gap-3 py-3 text-sm"><span className="min-w-0">{p.name}<span className="block break-words text-xs text-mute">{p.detail}</span></span><span className={`shrink-0 capitalize ${tone[p.state]}`}>{p.state}</span></li>)}
           </ul>

@@ -1,5 +1,6 @@
 /** Central, server-only configuration. Read on each call; never serialise the result to clients. */
 import path from "node:path";
+import { readPrefs, type AiPrefs } from "./ai/prefs.ts";
 
 type Env = Record<string, string | undefined>;
 const flag = (v?: string) => v?.toLowerCase() === "true";
@@ -13,13 +14,20 @@ export interface ProviderStatus { id: string; name: string; state: ProviderState
 
 export function config(env: Env = process.env) {
   const mode: "demo" | "live" = env.APP_MODE === "live" ? "live" : "demo";
-  const monthlyBudget = num(env.MONTHLY_API_BUDGET_USD, 0);
   const maxVideoCost = num(env.MAX_VIDEO_COST_USD, 0);
   const s = (k: string, fallback = "") => env[k]?.trim() || fallback;
+  const storagePath = path.resolve(s("REELOVEYA_DATA_DIR", s("STORAGE_PATH", "./data")));
+  // What was chosen in the app. Where the server's own settings say something about safety or money, the app can only be
+  // stricter: it cannot switch on what they switch off, nor raise a limit.
+  const prefs: AiPrefs = readPrefs(storagePath), set = (k: string) => !!env[k]?.trim();
+  const own = num(env.MONTHLY_API_BUDGET_USD, 0), monthlyBudget = set("MONTHLY_API_BUDGET_USD") ? Math.min(own, prefs.monthlyUsd ?? own) : prefs.monthlyUsd ?? 0;
+  const cloud = (id: "openai" | "anthropic", prefix: string) => ({ enabled: set(`${prefix}_ENABLED`) ? flag(env[`${prefix}_ENABLED`]) : !!prefs.keys[id], key: s(`${prefix}_API_KEY`), saved: prefs.keys[id]?.vault ?? "" });
   return {
+    requestUsd: prefs.requestUsd, requestsPerDay: prefs.requestsPerDay, aiPrices: prefs.prices, aiModels: prefs.models,
+    paidEditing: set("EDIT_ALLOW_PAID_AI") ? flag(env.EDIT_ALLOW_PAID_AI) : !!prefs.paidEditing,
     mode, monthlyBudget, maxVideoCost,
     appUrl: s("APP_URL", "http://localhost:3100"), authSecret: s("AUTH_SECRET"), databaseUrl: s("DATABASE_URL"),
-    storagePath: path.resolve(s("REELOVEYA_DATA_DIR", s("STORAGE_PATH", "./data"))),
+    storagePath,
     usdInr: num(env.USD_INR_RATE, 88) || 88,
     apify: {
       enabled: flag(env.APIFY_ENABLED), token: s("APIFY_API_TOKEN"), authorizedBy: s("APIFY_AUTHORIZED_BY"),
@@ -34,18 +42,19 @@ export function config(env: Env = process.env) {
       cacheHours: num(env.APIFY_CACHE_HOURS, mode === "live" ? 6 : 0, 168),
       allowed: s("APIFY_ALLOWED_HANDLES").toLowerCase().split(",").map(x => x.trim()).filter(Boolean),
     },
-    aiProvider: s("AI_PROVIDER").toLowerCase(),
+    aiProvider: prefs.provider ?? s("AI_PROVIDER").toLowerCase(),
     ollama: {
-      baseUrl: s("OLLAMA_BASE_URL", "http://127.0.0.1:11434"), model: s("OLLAMA_MODEL", "qwen3:4b-instruct"),
+      baseUrl: s("OLLAMA_BASE_URL", "http://127.0.0.1:11434"), model: prefs.models.ollama ?? s("OLLAMA_MODEL", "qwen3:4b-instruct"),
       timeoutSec: num(env.OLLAMA_TIMEOUT_SEC, 600, 1800) || 600, numCtx: Math.max(2048, Math.floor(num(env.OLLAMA_NUM_CTX, 4096, 8192))),
       numThread: Math.floor(num(env.OLLAMA_NUM_THREAD, 0, 64)), // 0 = Ollama decides
     },
     openai: {
-      enabled: flag(env.OPENAI_ENABLED), key: s("OPENAI_API_KEY"),
+      ...cloud("openai", "OPENAI"),
       analysisModel: s("OPENAI_ANALYSIS_MODEL", "gpt-6-luna"), scriptModel: s("OPENAI_SCRIPT_MODEL", "gpt-5.4-mini"),
       strongModel: s("OPENAI_FALLBACK_MODEL", "gpt-6.1-terra"),
       prices: s("OPENAI_PRICES"), timeoutSec: num(env.OPENAI_TIMEOUT_SEC, 60, 300) || 60,
     },
+    anthropic: { ...cloud("anthropic", "ANTHROPIC"), model: s("ANTHROPIC_MODEL", "claude-opus-5-6"), timeoutSec: num(env.ANTHROPIC_TIMEOUT_SEC, 120, 600) || 120 },
     sarvam: {
       enabled: flag(env.SARVAM_ENABLED), key: s("SARVAM_API_KEY"),
       model: s("SARVAM_TTS_MODEL", "bulbul:v3"), voice: s("SARVAM_TTS_VOICE", "shubh"),
@@ -66,28 +75,28 @@ export function config(env: Env = process.env) {
       transcribePython: s("TRANSCRIBE_PYTHON"), transcribeModel: s("TRANSCRIBE_MODEL", "small.en"),
       transcribeTimeoutSec: num(env.TRANSCRIBE_TIMEOUT_SEC, 900, 3600) || 900,
     },
-    mcpEnabled: flag(env.MCP_ENABLED),
+    mcpEnabled: set("MCP_ENABLED") ? flag(env.MCP_ENABLED) : !!prefs.mcp,
     // The only folders an AI app may import from. Empty means none.
-    mcpMediaDirs: s("MCP_MEDIA_DIRS").split(":").map(x => x.trim()).filter(Boolean),
+    mcpMediaDirs: set("MCP_MEDIA_DIRS") ? s("MCP_MEDIA_DIRS").split(path.delimiter).map(x => x.trim()).filter(Boolean) : prefs.mediaDirs ?? [],
   };
 }
 export type Config = ReturnType<typeof config>;
 
-export type AiChoice = "ollama" | "openai" | "template" | "invalid";
+export type AiChoice = "ollama" | "openai" | "anthropic" | "template" | "invalid";
 /** Which writer is selected. Without AI_PROVIDER: OpenAI in live mode, templates in demo mode, as before. */
 export function aiChoice(c: Config = config()): AiChoice {
   if (!c.aiProvider) return c.mode === "live" ? "openai" : "template";
-  return c.aiProvider === "ollama" || c.aiProvider === "openai" || c.aiProvider === "template" ? c.aiProvider : "invalid";
+  return c.aiProvider === "ollama" || c.aiProvider === "openai" || c.aiProvider === "anthropic" || c.aiProvider === "template" ? c.aiProvider : "invalid";
 }
 
-export type ProviderId = "apify" | "openai" | "sarvam" | "pexels";
+export type ProviderId = "apify" | "openai" | "anthropic" | "sarvam" | "pexels";
 /** Why a paid provider may not be used. Fails closed. */
 export function providerProblem(id: ProviderId, c: Config = config()): string {
   const p = c[id];
-  if (!p.enabled) return `${id.toUpperCase()}_ENABLED is not true`;
+  if (!p.enabled) return (id === "openai" || id === "anthropic") && !process.env[`${id.toUpperCase()}_ENABLED`]?.trim() ? "No API key is saved" : `${id.toUpperCase()}_ENABLED is not true`;
   const missing: string[] = [];
   if (c.mode !== "live") missing.push("APP_MODE=live");
-  if (id === "apify" ? !c.apify.token : !(p as { key: string }).key) missing.push(id === "apify" ? "APIFY_API_TOKEN" : `${id.toUpperCase()}_API_KEY`);
+  if (id === "apify" ? !c.apify.token : !((p as { key: string }).key || (p as { saved?: string }).saved)) missing.push(id === "apify" ? "APIFY_API_TOKEN" : `${id.toUpperCase()}_API_KEY`);
   if (id === "apify" && !c.apify.authorizedBy) missing.push("APIFY_AUTHORIZED_BY");
   if (id !== "pexels" && !(c.monthlyBudget > 0)) missing.push("MONTHLY_API_BUDGET_USD above 0");
   if (id === "sarvam" && !(c.maxVideoCost > 0)) missing.push("MAX_VIDEO_COST_USD above 0");
@@ -107,7 +116,9 @@ export function providerStatuses(c: Config = config()): ProviderStatus[] {
   const choice = aiChoice(c);
   if (choice === "template" && c.mode === "demo") Object.assign(openai, { state: "mock", detail: "Demo templates. No AI model is called." });
   else if (c.aiProvider && choice !== "openai") Object.assign(openai, { state: "disabled", detail: `Not selected (AI_PROVIDER=${c.aiProvider})` });
-  return [apify, openai,
+  const anthropic = paid("anthropic", "Anthropic (scripts and editing)", "Not connected");
+  if (choice !== "anthropic" && anthropic.state === "configured") Object.assign(anthropic, { state: "disabled", detail: "Key set, not selected" });
+  return [apify, openai, anthropic,
     paid("sarvam", "Sarvam AI (voiceover)", "Upload your own narration, or the video is silent"),
     paid("pexels", "Pexels (stock media)", "Motion graphics and company-owned assets"),
     { id: "meta", name: "Meta Instagram API", state: "disabled", detail: "No adapter implemented" },

@@ -1,4 +1,5 @@
 /** AI Video Editor records. Plans are immutable: a change is always a new version. */
+import type { AiId } from "../ai/prefs.ts";
 export type Aspect = "9:16" | "1:1" | "16:9";
 export interface Approval { version: number; planHash: string; by: string; at: string }
 export interface EditProject {
@@ -10,6 +11,8 @@ export interface EditProject {
   run?: number; // workflow thread number
   /** What the owner lets an outside AI app read. Nothing until they say so in the editor. */
   sharing?: { text: boolean; frames: boolean; by: string; at: string };
+  /** The one company whose model, asked by this app, may read this project's words. */
+  cloud?: { provider: "openai" | "anthropic"; by: string; at: string };
 }
 
 export interface MediaProbe {
@@ -115,7 +118,7 @@ export interface PlanBody {
 export interface AiReport { calls: number; asked: number; accepted: number; retried: number; failures: string[]; fallback: { scene: number; why: string }[] }
 export interface EditPlan extends PlanBody {
   id: string; version: number; createdAt: string;
-  planner: { source: "ollama" | "openai" | "fallback" | "feedback" | "agent" | "history"; model?: string; ms: number; note: string };
+  planner: { source: AiId | "fallback" | "feedback" | "agent" | "history"; model?: string; ms: number; note: string };
   /** What the model was asked and what it could not do, so a plan never hides that rules stood in for it. */
   ai?: AiReport;
   parentVersion?: number; changes?: string[]; feedback?: string;

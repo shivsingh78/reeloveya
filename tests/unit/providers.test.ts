@@ -38,7 +38,7 @@ const fakeLlm = (...texts: (string | Error)[]) => {
 
 test("demo mode starts with no keys; enabling without keys fails closed and never leaks", () => {
   assert.equal(config().mode, "demo");
-  assert.deepEqual(providerStatuses().map(p => p.state), ["mock", "mock", "disabled", "disabled", "disabled"]);
+  assert.deepEqual(providerStatuses().map(p => p.state), ["mock", "mock", "disabled", "disabled", "disabled", "disabled"]);
   set({ APP_MODE: "live", OPENAI_ENABLED: "true" });
   assert.match(providerProblem("openai"), /OPENAI_API_KEY, MONTHLY_API_BUDGET_USD/);
   assert.equal(providerStatuses().find(p => p.id === "openai")!.state, "unavailable");

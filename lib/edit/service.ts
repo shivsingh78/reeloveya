@@ -4,7 +4,8 @@ import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { Principal } from "../auth.ts";
-import { config } from "../env.ts";
+import { aiChoice, config } from "../env.ts";
+import { editingProblem } from "../ai/registry.ts";
 import { AppError, log, newId, now, repo } from "../store.ts";
 import type { Database } from "../types.ts";
 import { probeImage, probeMedia, probeSound, sha256 } from "./media.ts";
@@ -80,6 +81,7 @@ export async function projectDetail(who: Principal, projectId: string) {
     observations: db.insights.slice(0, 30).map(i => ({ id: i.id, topic: i.topic, analysed: !!i.analysis })),
     capabilities: {
       transcription: { available: !problem, detail: problem || `Local Faster-Whisper, model ${c.transcribeModel}` },
+      cloud: { provider: aiChoice() === "openai" || aiChoice() === "anthropic" ? aiChoice() as "openai" | "anthropic" : null, problem: editingProblem({ cloud: { provider: aiChoice() } }) },
       visual: { available: false, detail: "No visual model. The configured Ollama model reads text only, so nothing about the picture is understood." },
     },
     limits: { maxFileMb: Math.round(c.maxFileBytes / 1048576), maxDurationSec: c.maxDurationSec, maxFiles: c.maxFiles },

@@ -21,8 +21,15 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 const link = (projectId: string) => `${config().appUrl}/editor/${projectId}`;
 
 /** The owner decides, in the editor, whether an AI app may read this project's words. */
-export async function setSharing(who: Principal, projectId: string, input: { text?: unknown; frames?: unknown }) {
+export async function setSharing(who: Principal, projectId: string, input: { text?: unknown; frames?: unknown; cloud?: unknown }) {
   return repo.update(db => {
+    if (input.cloud !== undefined) {
+      const q = owned(db, who, projectId), to = input.cloud;
+      if (to && to !== "openai" && to !== "anthropic") throw new AppError("Unknown provider");
+      q.cloud = to ? { provider: to as "openai" | "anthropic", by: who.id, at: now() } : undefined;
+      q.updatedAt = now();
+      return q.cloud ?? null;
+    }
     const p = owned(db, who, projectId), text = input.text === true;
     p.sharing = { text, frames: text && input.frames === true, by: who.id, at: now() };
     p.updatedAt = now();
@@ -31,7 +38,7 @@ export async function setSharing(who: Principal, projectId: string, input: { tex
 }
 function shared(db: Database, who: Principal, projectId: string) {
   const p = owned(db, who, projectId);
-  if (!p.sharing?.text) throw new AppError(`The owner has not allowed AI apps to read this project. Its words, brief and file names would leave this computer. Ask the user to open ${link(projectId)} and choose what to share under "AI app access". Only they can do this.`, 403);
+  if (!p.sharing?.text) throw new AppError(`The owner has not allowed AI apps to read this project. Its words, brief and file names would leave this computer. Ask the user to open ${link(projectId)} and choose what to share under "AI access". Only they can do this.`, 403);
   return p;
 }
 
@@ -93,7 +100,7 @@ const run: Record<ToolName, (a: Args, who: Principal, agent: string) => Promise<
       const media = await addMedia(who, projectId, { name, role: a.role, rights: a.has_rights === true }, Readable.toWeb(handle.createReadStream({ autoClose: false })) as unknown as ReadableStream<Uint8Array>);
       const p = owned(await repo.read(), who, projectId);
       return { project_id: projectId, media_id: media.id, seconds: media.probe.duration, size: `${media.probe.width}x${media.probe.height}`, has_sound: media.probe.hasAudio, editor: link(projectId), sharing_allowed: !!p.sharing?.text,
-        next: p.sharing?.text ? "Call analyze_video." : `Ask the user to open ${link(projectId)} and allow sharing under "AI app access". analyze_video can already run: it stays on this computer.` };
+        next: p.sharing?.text ? "Call analyze_video." : `Ask the user to open ${link(projectId)} and allow sharing under "AI access". analyze_video can already run: it stays on this computer.` };
     } finally { await handle.close().catch(() => {}); }
   },
   async analyze_video(a, who) {

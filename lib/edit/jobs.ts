@@ -17,7 +17,8 @@ import { asJob, stopWork } from "../live/work.ts";
 import { applyOps, parseFeedback, type Op } from "./revise.ts";
 import type { Source } from "./select.ts";
 import { readable, writtenIn } from "./written.ts";
-import { directorProblem, storyboard } from "./direct-ai.ts";
+import { storyboard } from "./direct-ai.ts";
+import { editingProblem, NAMES } from "../ai/registry.ts";
 import { addPlan, latestVersion, planAt, requireApproval } from "./versions.ts";
 import { fromAnalysis } from "./references.ts";
 import { mediaPath, projectDir, renderPlan } from "./render.ts";
@@ -234,7 +235,8 @@ async function runPlan(job: EditJob, note: (t: string) => Promise<unknown>) {
   const db = await repo.read();
   const project = db.editProjects.find(p => p.id === job.projectId)!;
   const sources = sourcesOf(db, job.projectId);
-  await note(aiChoice() === "ollama" ? "Asking the local model for edit choices" : "Building a rule-based plan");
+  const asked = editingProblem(project) ? "template" : aiChoice();
+  await note(asked === "ollama" ? "Asking the local model for edit choices" : asked === "openai" || asked === "anthropic" ? `Asking ${NAMES[asked]} for edit choices` : "Building a rule-based plan");
   const { planner, ai, ...body } = await makePlan({ projectId: job.projectId, aspect: project.aspect, sources, refs: db.editReferences.filter(r => r.projectId === job.projectId), brief: project, broll: db.editMedia.filter(m => m.projectId === job.projectId && m.role === "broll") });
   // The rough cut is judged on its cuts and framing alone. Graphics and captions come after it is approved.
   const rough = { ...body, stage: "rough" as const, captions: { ...body.captions, enabled: false }, clips: body.clips.map(c => ({ ...c, zoom: "none" as const, callout: undefined, broll: undefined })) };
@@ -292,7 +294,7 @@ async function runRevision(job: EditJob, note: (t: string) => Promise<unknown>) 
   if (suggested && !suggested.length) throw new AppError("The review has no fix to apply to this version.", 422);
   const { ops, unread } = suggested ? { ops: [...new Map(suggested.map(o => [JSON.stringify(o), o])).values()], unread: [] as string[] } : corrected ? { ops: [{ op: "lines", lines: JSON.parse(job.feedback!.slice(6)) } as Op], unread: [] as string[] } : parseFeedback(job.feedback!, planDuration(base.clips));
   // Common requests are read by rules, at once. The agent is for everything else.
-  const useAgent = unread.length > 0 && !directorProblem();
+  const useAgent = unread.length > 0 && !editingProblem(project);
   if (!ops.length && !useAgent) throw new AppError(`Nothing was changed: "${unread.join("; ").slice(0, 200)}" was not understood. Try wording such as "remove clip 2", "captions bigger", "no zoom" or "make it 30 seconds".`, 422);
   const revert = ops.find(o => o.op === "revert");
   const from = revert ? planAt(db, job.projectId, revert.version) : base;
@@ -313,7 +315,7 @@ async function runRevision(job: EditJob, note: (t: string) => Promise<unknown>) 
       // What the rules already did is kept; the rest is reported, not silently dropped.
       if (!changes.length) throw e;
       changes.push(`Not done: ${String(e?.message).slice(0, 120)}`);
-    } finally { await unloadOllama(); }
+    } finally { if (aiChoice() === "ollama") await unloadOllama(); }
   } else changes.push(...unread.map(u => `Not understood, so not changed: "${u.slice(0, 80)}"`));
   return repo.update(d => {
     held(d, job);
@@ -392,10 +394,9 @@ async function runJob(id: string, signal: AbortSignal) {
       const { findings, score } = await review(output({ ...job, file: made.file }), planBody(plan), sourcesOf(db, job.projectId), plan.ai);
       done = { ...made, info: { ...made.info, findings, score } };
     }
-    // Local tools only: there is no provider charge to record.
     if (aiChoice() === "ollama" && job.kind === "compose") await unloadOllama();
     await note("Done");
-    const kept = await mine({ ...done, status: "completed", finishedAt: now(), error: undefined, ms: Date.now() - started, estimatedCostUsd: 0 });
+    const kept = await mine({ ...done, status: "completed", finishedAt: now(), error: undefined, ms: Date.now() - started, estimatedCostUsd: await charged(id) });
     if (!kept && done.file) rmSync(output({ ...job, file: done.file }), { force: true });
   } catch (e: any) {
     if (!(e instanceof Cancelled) && !signal.aborted) {
@@ -410,4 +411,6 @@ async function runJob(id: string, signal: AbortSignal) {
   // A retry asked for while this run was still ending was not queued twice; now it can start.
   if (signal.aborted) setTimeout(() => void reconcileEdits().catch(e => console.error("restart failed", e?.message)), 50).unref();
 }
+/** What the models asked for this job cost by list prices. Everything else runs on this computer. */
+const charged = async (id: string) => (await repo.read()).aiCalls.filter(c => c.jobId === id).reduce((n, c) => n + c.usd, 0);
 registerHandler(QUEUE, execute);

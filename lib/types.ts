@@ -1,3 +1,4 @@
+import type { AiId } from "./ai/prefs.ts";
 import type { EditJob, EditMedia, EditPlan, EditProject, EditReference, MediaAnalysis } from "./edit/types.ts";
 export type Language = "english" | "hindi" | "hinglish";
 export type ScriptStatus = "DRAFT" | "IN_REVIEW" | "APPROVED" | "REJECTED";
@@ -25,7 +26,7 @@ export interface ImportJob {
   id: string; createdAt: string; finishedAt?: string; url: string; synthetic: boolean;
   status: ImportStatus; message: string; added: number; updated: number; skipped: number; costUsd: number;
 }
-export interface Spend { jobId: string; at: string; usd: number; provider?: "apify" | "openai" | "sarvam"; videoId?: string; units?: string }
+export interface Spend { jobId: string; at: string; usd: number; provider?: "apify" | "openai" | "anthropic" | "sarvam"; videoId?: string; units?: string }
 export interface Scene { narration: string; visual: string; onScreenText: string; stockQuery?: string; assetId?: string }
 export type Role = "editor" | "approver";
 export interface User { id: string; email: string; role: Role; passwordHash: string; createdAt: string }
@@ -37,9 +38,9 @@ export interface Asset {
   width?: number; height?: number; duration?: number; cacheKey?: string;
 }
 export interface Watch { id: string; url: string; intervalHours: number; createdAt: string; createdBy: string; lastRunAt?: string; lastMessage?: string }
-export interface Generation { source: "ollama" | "openai" | "template"; model?: string; ms: number; usd: number }
-export interface AiCall { provider?: "ollama" | "openai"; ms?: number; id: string; at: string; task: string; model: string; promptVersion: string; inputTokens: number; outputTokens: number; usd: number; ok: boolean; error?: string }
-export interface Analysis { category: string; hookType: string; pattern: string; audience: string; opportunities: string[]; model: string; promptVersion: string; source?: "ollama" | "openai"; ms?: number }
+export interface Generation { source: AiId | "template"; model?: string; ms: number; usd: number }
+export interface AiCall { provider?: AiId; /** what went wrong, see LlmErrorKind */ kind?: string; projectId?: string; jobId?: string; ms?: number; id: string; at: string; task: string; model: string; promptVersion: string; inputTokens: number; outputTokens: number; usd: number; ok: boolean; error?: string }
+export interface Analysis { category: string; hookType: string; pattern: string; audience: string; opportunities: string[]; model: string; promptVersion: string; source?: AiId; ms?: number }
 export interface ScriptContent {
   hook: string; scenes: Scene[]; cta: string;
   duration: number; language: Language; narrationFile?: string; narrationName?: string;

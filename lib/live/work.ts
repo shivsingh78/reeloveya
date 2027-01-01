@@ -12,6 +12,8 @@ const work = (g.rvWork ??= (() => {
 })());
 
 export const signalHere = () => work.here.getStore();
+/** The id of the job this runs in, if any. */
+export const jobHere = () => { const s = signalHere(); for (const [id, c] of work.jobs) if (s && c.signal === s) return id; };
 /** Runs `fn` as job `id`. `stopWork(id)` ends whatever it is waiting for. */
 export async function asJob<T>(id: string, fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
   const c = new AbortController();
