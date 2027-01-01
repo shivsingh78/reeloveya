@@ -14,13 +14,13 @@ const loadKit = () => kit ??= fetch("/api/edit/overlay").then(r => { if (!r.ok) 
 /** The page inside the sealed frame. It has no network, no cookies and no way to the editor except messages. */
 const shell = (k: Kit, fonts: string) => `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none';img-src data:;font-src data:;style-src 'unsafe-inline';script-src 'unsafe-inline'">
 <style>${fonts.replace(/url\('fonts\/([^']+)'\)/g, (_, f) => `url(data:font/woff2;base64,${k.fonts[f] ?? ""})`)}</style><style id="css"></style></head><body><div id="host"></div><script>${k.gsap.replaceAll("</script", "<\\/script")}</script><script>
-let time=0;
+let time=0,quiet=false;
 const report=()=>{const out=[];for(const e of document.querySelectorAll("[data-layer]")){if(getComputedStyle(e).visibility==="hidden")continue;let a=1e9,b=1e9,c=-1e9,d=-1e9;
 const parts=e.dataset.layer==="captions"?e.querySelectorAll("span"):e.dataset.layer[0]==="e"&&e.dataset.layer!=="endcard"?[e.querySelector(".words")||e.querySelector(".grow")]:e.matches(".over,.low")?e.querySelectorAll(".pill,.word,.lt"):[e];
 for(const p of parts)for(const r of p.getClientRects()){if(!r.width)continue;a=Math.min(a,r.left);b=Math.min(b,r.top);c=Math.max(c,r.right);d=Math.max(d,r.bottom)}
 if(c>a)out.push({layer:e.dataset.layer,line:Number(e.dataset.line)||undefined,x:a,y:b,w:c-a,h:d-b})}parent.postMessage({boxes:out},"*")};
-const seek=()=>{const t=window.__timelines&&window.__timelines.main;if(t)t.seek(time,false);report()};
-addEventListener("message",e=>{if(e.source!==parent)return;const m=e.data;if(m.time!==undefined)time=m.time;
+const seek=()=>{const t=window.__timelines&&window.__timelines.main;if(t)t.seek(time,false);if(!quiet)report()};
+addEventListener("message",e=>{if(e.source!==parent)return;const m=e.data;if(m.time!==undefined)time=m.time;quiet=!!m.quiet;
 if(m.body!==undefined){document.getElementById("css").textContent=m.css;document.getElementById("host").innerHTML=m.body;const s=document.createElement("script");s.textContent="{"+m.js+"}";document.body.append(s);s.remove();document.fonts.ready.then(seek);Promise.all([...document.images].map(i=>i.decode().catch(()=>{}))).then(seek)}seek()});
 document.fonts.load("700 20px RV").then(()=>parent.postMessage({ready:1},"*"),()=>parent.postMessage({ready:1},"*"));
 </script></body></html>`;
@@ -43,9 +43,9 @@ const NAMES: Record<string, string> = { captions: "Caption", graphics: "Graphic"
 const clamp = (n: number, a: number, b: number) => Math.max(a, Math.min(b, n)), r4 = (n: number) => Math.round(n * 1e4) / 1e4;
 
 /** One moment of the video: the speaker as a still from the renderer's filters, and over it the page the renderer films. */
-export function Canvas({ url, plan, saved, media, at, selection, onSelect, stage, disabled, playing, video }: {
+export function Canvas({ url, plan, saved, media, at, selection, onSelect, stage, disabled, playing, video, clock }: {
   url: string; plan: EditPlan; /** the stored version the still is taken from */ saved: EditPlan; media: Omit<EditMedia, "file">[]; at: { p: Placed; time: number }; selection: Selection; onSelect: (s: Selection) => void;
-  stage: (o: Operation) => void; disabled: boolean; playing: boolean; video?: React.ReactNode;
+  stage: (o: Operation) => void; disabled: boolean; playing: boolean; video?: React.ReactNode; /** moves the overlay between two updates of the page */ clock?: React.RefObject<((time: number) => void) | null>;
 }) {
   const size = SIZES[plan.aspect], frame = useRef<HTMLIFrameElement>(null), box = useRef<HTMLDivElement>(null);
   const [doc, setDoc] = useState(""), [ready, setReady] = useState(false), [failed, setFailed] = useState(""), [boxes, setBoxes] = useState<Box[]>([]), [images, setImages] = useState<Record<string, string>>({}), [fit, setFit] = useState(1);
@@ -69,7 +69,13 @@ export function Canvas({ url, plan, saved, media, at, selection, onSelect, stage
   const latest = useRef(local);
   latest.current = local;
   useEffect(() => { if (ready) frame.current?.contentWindow?.postMessage({ css: page.css, body: page.body, js: page.js, time: latest.current }, "*"); }, [ready, page]);
-  useEffect(() => { if (ready) frame.current?.contentWindow?.postMessage({ time: local }, "*"); }, [ready, local]);
+  useEffect(() => { if (ready) frame.current?.contentWindow?.postMessage({ time: local, quiet: playing }, "*"); }, [ready, local, playing]);
+  useEffect(() => {
+    if (!clock) return;
+    const from = at.p.from, length = at.p.length;
+    clock.current = t => { if (t >= from && t < from + length) frame.current?.contentWindow?.postMessage({ time: t - from, quiet: true }, "*"); };
+    return () => { clock.current = null; };
+  }, [clock, at.p.from, at.p.length]);
   useEffect(() => { const el = box.current; if (!el) return; const o = new ResizeObserver(() => setFit(el.clientWidth / size.width)); o.observe(el); return () => o.disconnect(); }, [size]);
 
   // The last still stays until the next one is there, so moving through the video does not flash.

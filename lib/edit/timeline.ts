@@ -35,6 +35,22 @@ export const overlaysFor = (placed: Placed[], elements: Element[] = []): Overlay
   return placed.map(p => all.flatMap(({ element, t }) => t && t.from < p.from + p.length - 0.001 && t.to > p.from + 0.001 ? [{ element, from: round(t.from - p.from), to: round(t.to - p.from) }] : []));
 };
 
+const between = (points: [number, number][], t: number) => {
+  const i = points.findLastIndex(p => p[0] <= t), a = points[Math.max(0, i)], b = points[i + 1];
+  return i < 0 || !b ? a[1] : a[1] + ((b[1] - a[1]) * (t - a[0])) / (b[0] - a[0]);
+};
+/** The camera of a clip, held still where it is at this moment. */
+export function heldAt(c: Clip, source: number): Clip {
+  const speed = c.speed ?? 1, t = (source - c.start) / speed, seconds = (c.end - c.start) / speed;
+  const still: Clip = { ...c, start: source, end: source + 1 / FPS, captions: [], transition: { type: "cut", duration: 0 }, speed: undefined, tail: undefined, track: undefined, keyframes: undefined, ...(c.track?.length ? { cropX: between(c.track, t) } : {}) };
+  if (c.keyframes?.length) {
+    const k = c.keyframes, i = k.findLastIndex(p => p.at <= source), a = k[Math.max(0, i)], b = k[i + 1] ?? a, u = i < 0 || a === b ? 0 : (source - a.at) / (b.at - a.at), e = u * u * (3 - 2 * u);
+    const mid = (key: "scale" | "x" | "y") => a[key] + (b[key] - a[key]) * e;
+    still.keyframes = [{ at: source, scale: mid("scale"), x: mid("x"), y: mid("y") }];
+  } else if (c.zoom === "slow") { still.zoom = "none"; still.keyframes = [{ at: source, scale: 1 + (0.06 * t) / seconds, x: 0.5, y: 0.5 }]; }
+  return still;
+}
+
 /** Short caption lines timed from word timestamps. */
 export function cuesFor(a: MediaAnalysis, start: number, end: number): Cue[] {
   const words = a.transcript.segments.flatMap(s => s.words.length ? s.words : [{ start: s.start, end: s.end, word: s.text }])

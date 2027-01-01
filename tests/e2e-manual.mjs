@@ -153,6 +153,17 @@ try {
   await page.getByLabel("Sound", { exact: true }).selectOption("calm.mp3");
   check(await until(async () => (await head()).audio.music?.under === 18), "background sound is added, well below the voice");
 
+  // Playing what has not been rendered: the picture runs, across a cut, and the overlay keeps up with it.
+  await status("saved"); await moment(0.2);
+  await btn("Play").click();
+  const slider = page.getByLabel("Moment of the video"), now = async () => Number(await slider.inputValue());
+  check(await until(async () => await now() > 1.5, 25), "it plays without rendering", `${await now()} s`);
+  const seenAt = await page.evaluate(() => [...document.querySelectorAll("[data-player]")].map(v => [v.videoWidth, v.paused, v.currentTime]));
+  check(seenAt.some(([w, paused]) => w > 0 && !paused), "from a small copy of the footage", JSON.stringify(seenAt));
+  await page.screenshot({ path: `${shots}/playing.png` });
+  check(await until(async () => await now() > 4, 10), "it runs on through a cut", `${await now()} s`);
+  await btn("Stop").click(); const halt = await now(); await page.waitForTimeout(400);
+  check(Math.abs(await now() - halt) < 0.15, "and stops");
   check((await detail()).jobs.every(j => j.kind !== "preview"), "nothing has been rendered so far");
   await status("saved");
   await btn("Render Preview").click();
@@ -177,7 +188,7 @@ try {
 
   const other = await browser.newContext(); await login(other, "b@test.local");
   const p = await head(), still = `${api}/frame?v=${p.version}&clip=${p.clips[0].id}&t=1`;
-  check((await context.request.get(still)).ok() && (await other.request.get(still)).status() === 404 && (await fetch(still)).status === 401 && (await fetch(`${base}/api/edit/overlay`)).status === 401, "stills are private");
+  check((await context.request.get(still)).ok() && (await other.request.get(still)).status() === 404 && (await other.request.get(`${api}/proxy?media=${p.sources[0]}`)).status() === 404 && (await fetch(still)).status === 401 && (await fetch(`${base}/api/edit/overlay`)).status === 401, "stills are private");
   await page.setViewportSize({ width: 375, height: 812 }); await page.waitForTimeout(300);
   check(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth) <= 0, "it fits a phone");
   check(!readFileSync(log, "utf8").includes("BLOCKED"), "no outside requests");

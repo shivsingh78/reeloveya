@@ -1,4 +1,30 @@
-# Progress (2026-12-31)
+# Progress (2027-01-01)
+
+## Desktop editor programme (branch `feat/hybrid-manual-editor`)
+| Phase | State |
+|---|---|
+| Known defects | Done, each with a regression test (`tests/unit/captions.test.ts`) |
+| Manual editor | Done (`tests/unit/manual-edit.test.ts`, `npm run test:editor:manual`) |
+| AI provider interface, integrations page | Not started |
+| SQLite WAL store, editing memory | Not started. Real data is moved only after a tested copy and approval |
+| Bulk editing, wider quality checks | Not started |
+| Electron app, Windows installer | Not started. Nothing has run natively on Windows |
+| Real comparison of AI modes | Blocked until approved: needs keys or eligible clients, and 4 or more further real videos |
+
+Measured 2027-01-01 on the WSL laptop (model and transcriber mocked, rendering real):
+- 139 unit tests; browser suites 40, 39 and 42 checks; typecheck, lint and production build pass
+- Canvas against rendered video: a title's edges agree within 1.0 pixel of a 540x960 frame
+- 21 versions made by hand: 0 model requests
+- `IMG_7417.MOV`, 31 clips: 220 sound windows, none lost, correlation 0.963 or more, offset 13 ms or less, original unchanged
+- Generated background sound under that voice: at least 18.7 dB below it in all 450 speech windows
+- Small copy for playing that 52 s 4K recording: 18 s, once; 22 MB
+
+Open:
+- [ ] Nobody has listened to or judged these results; the editor has not been used by hand on the real recording
+- [ ] Roman spelling of uncorrected Hindi words is by rule and approximate; English words come out as they sound
+- [ ] Play leaves out colour, fades, moving B-roll and exact sound levels; the rendered preview has them
+- [ ] Only free pictures can be cropped and rotated; footage has fit, crop and zoom points. Panel graphics cannot be moved
+- [ ] The small copies are not deleted by themselves
 
 ## Completed and tested (providers mocked)
 - [x] Demo mode with no keys; provider status page; fail-closed config
