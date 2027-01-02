@@ -25,11 +25,15 @@ export interface EditMedia {
   id: string; projectId: string; role: "raw" | "reference" | "broll" | "music" | "lut"; name: string; file: string; sha256: string; sizeBytes: number; createdAt: string; probe: MediaProbe;
 }
 export interface Word { start: number; end: number; word: string; p?: number } // p: how sure the speech model was
+/** Something about a transcript that a person should check before relying on it. */
+export interface TranscriptWarning { kind: "missing" | "no-words" | "unsure" | "timing" | "language"; start: number; end: number; note: string }
 export interface Transcript {
+  heard?: string; // the language it was decoded in
+  warnings?: TranscriptWarning[];
   status: "done" | "unavailable" | "failed" | "no-audio" | "unreliable"; detail: string; model?: string; version?: number; language?: string;
   vocabulary?: string; // the names the speech model was given to expect
   fixes?: { heard: string; written: string; at: number }[]; // names respelled the way the person typed them
-  segments: { start: number; end: number; text: string; words: Word[] }[];
+  segments: { start: number; end: number; text: string; words: Word[]; logprob?: number }[];
 }
 export interface MediaAnalysis {
   earlier?: Transcript[]; // transcripts that a later hearing replaced, newest first

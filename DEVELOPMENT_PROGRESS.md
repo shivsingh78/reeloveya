@@ -97,6 +97,29 @@ A sheet of all of them is in `docs/motion-graphics.png`, made with sample words.
 Not checked: Hindi or very long text in the graphics, 16:9 and 1:1, real footage, and nobody has judged how they look in motion.
 The next work on them is in `docs/STUDIO-UPGRADE.md`.
 
+### Transcription reliability (phase B)
+Causes, confirmed with the local model on a copy of a 52 s Hindi recording:
+- Automatic took it for English (63% sure) and the model translated it.
+- A 10 s passage scored -1.01 against a limit of -1.0 in that wrong language and was dropped, noted only as "1 stretch".
+- Word times were stored unchecked.
+
+Now: a second plausible language is tried on a sample and the more surely read one wins; a rejected passage is tried with its surroundings,
+in halves and (on automatic) in the other language; what still fails is recorded with its times. Word times are kept inside the
+recording, in order and long enough, and marked as estimates. Sound with no words and doubtful passages are listed on screen and to AI
+apps. Transcripts made before this are remade when next analysed; the old words are kept.
+
+| Same recording, automatic | Before | After |
+|---|---|---|
+| Language heard | English (translated) | Hindi |
+| Words | 105 | 198 |
+| Words from 19.7 to 30.8 s | 0 | 54 |
+| Zero-length words | 17 | 0 |
+
+Checked: 217 unit tests, all browser suites, 17 provider tests, 32 stored versions identical.
+
+Not measured: how many words are correct. Some are visibly misheard, and that needs a person to check. Word times against the sound
+were not checked by ear.
+
 ### Language of an existing project (phase A of the transcription work)
 - The spoken language (automatic, Hindi, Hinglish, English; one line each in `lib/edit/languages.ts`) can be changed on the project and
   editor screens, through `PATCH /api/edit/projects/:id`, and by AI apps with `analyze_video` `language`. Only the fields sent are

@@ -6,6 +6,8 @@ export const SPOKEN = [
   { id: "hi-en", label: "Hinglish (Hindi and English mixed)", whisper: "hi", script: "roman" },
   { id: "en", label: "English", whisper: "en", script: "roman" },
 ] as const;
+/** Raised when decoding changes, so a transcript made by the earlier method is made again when it is next asked for. */
+export const TRANSCRIBER = 4;
 export const SCRIPTS = [{ id: "roman", label: "Roman letters" }, { id: "devanagari", label: "Devanagari" }] as const;
 export type CaptionScript = (typeof SCRIPTS)[number]["id"];
 export const spoken = (id = "") => SPOKEN.find(l => l.id === id);

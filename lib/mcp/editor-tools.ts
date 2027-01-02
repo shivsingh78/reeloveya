@@ -120,6 +120,8 @@ const run: Record<ToolName, (a: Args, who: Principal, agent: string) => Promise<
       footage: sources.map(({ media, analysis: x }) => ({
         media: media.id, name: media.name, seconds: media.probe.duration, size: `${media.probe.width}x${media.probe.height}`,
         transcript: x.transcript.status === "done" ? undefined : x.transcript.detail,
+        // Passages to doubt, as [start, end, why]. Do not write captions for what is missing: ask the user.
+        ...(x.transcript.warnings?.length ? { check: x.transcript.warnings.map(w => [r2(w.start), r2(w.end), w.note]) } : {}),
         // [start, end, word]; a fourth value marks a word the speech model was unsure of.
         words: x.transcript.segments.flatMap(s => s.words.map(w => [r2(w.start), r2(w.end), w.word, ...((w.p ?? 1) < 0.5 ? ["unsure"] : [])])),
         pauses: (x.pauses ?? []).filter(([s, e]) => e - s >= 0.25).map(([s, e]) => [r2(s), r2(e)]), scene_changes: x.scenes.map(r2),

@@ -23,3 +23,38 @@ def decode(run, audio):
         if not looped(segments):
             return segments, False
     return [], True
+
+
+def confidence(segments):
+    """How sure the model was, weighted by how much each segment says."""
+    said = [(s.avg_logprob, max(1, len(s.text.split()))) for s in segments]
+    return sum(p * n for p, n in said) / sum(n for _, n in said) if said else float("-inf")
+
+
+def choose(candidates, sample):
+    """The language to decode in. `candidates` are (code, probability) from detection, best first. Detection alone took a
+    Hindi recording for English and the model then translated it, so a second plausible language is tried on a sample and
+    the one the model reads more surely wins."""
+    likely = [code for code, p in candidates[:2] if p >= 0.15]
+    if len(likely) < 2:
+        return candidates[0][0]
+    return max(likely, key=lambda code: confidence(sample(code)))
+
+
+def quiet_point(audio, rate=16000):
+    """The quietest fifth of a second in the middle third, so that halving a passage does not cut a word."""
+    width, low, high = rate // 5, len(audio) // 3, 2 * len(audio) // 3
+    starts = range(low, max(low + 1, high - width), width // 2)
+    return min(starts, key=lambda i: sum(abs(float(x)) for x in audio[i:i + width:8])) + width // 2
+
+
+def attempts(audio, start, end, language, others, rate=16000):
+    """Other ways to hear one passage that failed: with a second of what surrounds it, in two halves, and, when the
+    language was not chosen by the person, in another one. Each is (how, language, [(first sample, last sample)])."""
+    wide = (max(0, start - rate), min(len(audio), end + rate))
+    yield "with context", language, [wide]
+    if end - start >= 3 * rate:
+        middle = start + quiet_point(audio[start:end], rate)
+        yield "in halves", language, [(start, middle), (middle, end)]
+    for other in others:
+        yield f"as {other}", other, [(start, end)]
