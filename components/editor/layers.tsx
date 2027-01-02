@@ -1,6 +1,7 @@
 "use client";
 import { ArrowDown, ArrowUp, Eye, EyeOff, Lock, LockOpen } from "lucide-react";
 import { FLOATING } from "@/lib/edit/scene-markup";
+import { GRAPHICS } from "@/lib/edit/templates";
 import type { EditMedia, EditPlan } from "@/lib/edit/types";
 import type { Operation } from "@/lib/mcp/editor-schema";
 
@@ -12,7 +13,7 @@ interface Row { key: string; name: string; detail?: string; select: Selection; p
 export function Layers({ plan, media, clipId, selection, onSelect, run, disabled }: { plan: EditPlan; media: Omit<EditMedia, "file">[]; clipId: string; selection: Selection; onSelect: (s: Selection) => void; run: (...o: Operation[]) => unknown; disabled: boolean }) {
   const clip = plan.clips.find(c => c.id === clipId)!, all = plan.elements ?? [], num = clipId.slice(1);
   const free = (under: boolean): Row[] => all.map((e, i) => ({ e, i })).filter(x => x.e.kind !== "sound" && !!x.e.under === under).reverse().map(({ e, i }) => ({
-    key: e.id, name: e.kind === "text" ? e.text! : media.find(m => m.id === e.asset)?.name ?? "Picture", detail: `${{ text: "Title", image: "Picture", video: "Video", sound: "Sound" }[e.kind]}, scene ${e.clip.slice(1)}`, select: { kind: "layer", id: e.id },
+    key: e.id, name: e.kind === "text" ? e.text! : e.kind === "graphic" ? GRAPHICS[e.template!]?.name ?? "Graphic" : media.find(m => m.id === e.asset)?.name ?? "Picture", detail: `${{ text: "Title", image: "Picture", video: "Video", sound: "Sound", graphic: "Motion graphic" }[e.kind]}, scene ${e.clip.slice(1)}`, select: { kind: "layer", id: e.id },
     picked: selection.kind === "layer" && selection.id === e.id, lock: e.id, visible: !e.hidden, show: on => ({ op: "layer_edit", layer: e.id, hidden: !on }), order: { id: e.id, n: i + 1 },
   }));
   const s = clip?.scene && clip.scene.template !== "talk" ? clip.scene : undefined;

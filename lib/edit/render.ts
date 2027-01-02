@@ -278,7 +278,7 @@ export async function renderPlan(plan: EditPlan, media: EditMedia[], jobId: stri
       const following = plan.clips[i + 1]?.transition, fadeOut = following?.type === "fade" ? following.duration : 0;
       const broll = c.broll ? assets.get(c.broll.mediaId) : undefined;
       const known = (ids: (string | undefined)[]): EditMedia[] => ids.flatMap(x => { const a = assets.get(x ?? ""); return a ? [a] : []; });
-      const overlays = layers[i] ?? [], used = known(drawn(c)?.assets ?? []), pictures = known(overlays.map(o => o.element.asset));
+      const overlays = layers[i] ?? [], used = known(drawn(c)?.assets ?? []), pictures = known(overlays.flatMap(o => [o.element.asset, ...(o.element.fields?.pictures ?? [])]));
       return { c, fadeOut, broll, used, overlays, pictures, file: path.join(cache, `${clipKey(c, sources.get(c.mediaId)!, size, fadeOut, plan, broll, [...used, ...pictures], overlays)}.mov`) };
     });
     const missing = jobsFor.filter(j => !existsSync(j.file));
@@ -300,6 +300,7 @@ export async function renderPlan(plan: EditPlan, media: EditMedia[], jobId: stri
         const pictures: Record<string, Picture> = {};
         for (const o of j.overlays) {
           const e = o.element, a = assets.get(e.asset ?? "");
+          for (const id of e.fields?.pictures ?? []) { const p = assets.get(id); if (p) pictures[p.id] = { src: mediaPath(p), width: p.probe.width, height: p.probe.height }; }
           if (!a) continue;
           const { width, height } = a.probe;
           if (e.kind === "image") { pictures[a.id] = { src: mediaPath(a), width, height }; continue; }

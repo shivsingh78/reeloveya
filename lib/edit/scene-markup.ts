@@ -1,7 +1,8 @@
 /** The pictures, captions and graphics laid over the speaker, as one HTML page. The renderer films it and the editor
  *  shows it, so both are the same by construction. Runs in a browser too: no files, no settings, nothing from Node. */
 import { esc, FONTS } from "../render/composition.ts";
-import { EASE_JS, curveOf, enterCurve, exitCurve, moveAt, pathOf, REVEALS, smear, type Curve } from "./motion.ts";
+import { GRAPHICS } from "./templates.ts";
+import { CURVES, EASE_JS, curveOf, enterCurve, exitCurve, moveAt, pathOf, REVEALS, smear, type Curve } from "./motion.ts";
 import { FPS, frameCount, type Overlay } from "./timeline.ts";
 import type { Clip, Element, PlanBody, Reveal, SceneSpec } from "./types.ts";
 
@@ -71,7 +72,7 @@ function revealCss(r: Reveal, name: "--in" | "--out", U: number, V: number) {
 export function sceneHtml(segments: Segment[], size: { width: number; height: number }): { html: string; frames: number; parts: { fonts: string; css: string; body: string; js: string } } {
   const clips: string[] = [], js: string[] = [];
   let offset = 0, n = 0;
-  let curved = false;
+  let curved = false, drawnGraphic = false;
   const { k, width: U, height: V, vertical, graphics: g } = stage(size), plain = (n: number) => String(Math.round(n * 1000) / 1000);
   for (const { clip: c, plan, assets, still, overlays = [], pictures = {} } of segments) {
     const speed = c.speed ?? 1, seconds = frameCount(c) / FPS, speech = (c.end - c.start) / speed, t0 = offset;
@@ -87,9 +88,18 @@ export function sceneHtml(segments: Segment[], size: { width: number; height: nu
     const free = (under: boolean) => {
       for (const o of overlays) if (!!o.element.under === under) {
         const e = o.element, from = Math.max(0, o.from), to = Math.min(seconds, o.to), pic = pictures[e.id] ?? (e.asset && e.kind === "image" ? pictures[e.asset] : undefined);
-        if (to - from < 0.01 || e.kind === "sound" || (e.kind !== "text" && !pic)) continue;
+        if (to - from < 0.01 || e.kind === "sound" || (e.kind !== "text" && e.kind !== "graphic" && !pic)) continue;
         let inner = "";
-        if (e.kind !== "text") {
+        let made: ReturnType<(typeof GRAPHICS)[string]["draw"]> | undefined;
+        if (e.kind === "graphic") {
+          const t = GRAPHICS[e.template ?? ""];
+          if (!t) continue;
+          const look = { color: e.color ?? t.look?.color ?? "#ffffff", accent: e.accent ?? t.look?.accent ?? "#7c5cff", background: e.background ?? t.look?.background ?? "#14121f" };
+          // fit() knows units of the stage; a template thinks in twentieths of its width.
+          made = t.draw({ f: e.fields ?? {}, seconds: e.seconds, look, brand: plan.brand, pictures: (e.fields?.pictures ?? []).map(id => pictures[id]), fit: (text, base, width, lines = 1) => Math.round(fit(text, base * 40, width * 40, lines) * 25) / 1000 });
+          drawnGraphic = true;
+          inner = `<div class="made" style="font-size:${plain((e.width * U) / 20)}px;color:${look.color};font-family:${FAMILY[e.font ?? "poppins"]}">${made.html.replace(/data-p="(\w+)"/g, `id="p${n}-$1"`)}${t.mock ? `<div class="sample">Illustration</div>` : ""}</div>`;
+        } else if (e.kind !== "text") {
           const w = windowOf(e, pic!), box = frameOf(e, e.width * U), edge = `${box.borderRadius ? `;border-radius:${box.borderRadius}` : ""}${box.boxShadow ? `;box-shadow:${box.boxShadow}` : ""}`, look = `style="position:absolute;width:${plain(100 / w.w)}%;height:${plain(100 / w.h)}%;left:${plain((-100 * w.x) / w.w)}%;top:${plain((-100 * w.y) / w.h)}%"`;
           inner = `<div style="position:relative;overflow:hidden;width:100%;aspect-ratio:${plain(w.w * pic!.width)}/${plain(w.h * pic!.height)}${edge}">${pic!.video ? `<video id="v${n}" muted playsinline src="${esc(pic!.src)}" data-start="${plain(t0 + from)}" data-duration="${plain(to - from)}" data-track-index="${n + 1}" ${look}></video>` : `<img alt=""${e.kind === "video" ? ' decoding="sync"' : ""} src="${esc(pic!.src)}" ${look}>`}</div>`;
         } else inner = `<div style="text-align:${e.align ?? "center"}"><span class="words" style="font-family:${FAMILY[e.font ?? "poppins"]};font-size:${plain((e.size ?? 0.07) * Math.min(U, V))}px;color:${e.color ?? "#ffffff"};${e.background ? `background:${e.background};` : "padding:0;text-shadow:0 3px 14px #000a;"}">${esc(e.text ?? "")}</span></div>`;
@@ -118,6 +128,16 @@ export function sceneHtml(segments: Segment[], size: { width: number; height: nu
           const legs = path.slice(1).map((b, i) => ({ a: path[i], b })).filter(l => l.b.at > begin + 0.001 && l.a.at < end - 0.001);
           if (!legs.length) [`#${id}`, `#${id} .grow`].forEach((sel, i) => js.push(`gsap.set("${sel}",${JSON.stringify(at(moveAt(e, begin))[i])});`));
           legs.forEach(({ a, b }, i) => [`#${id}`, `#${id} .grow`].forEach((sel, j) => go(sel, at(a)[j], at(b)[j], a.at, b.at, curveOf(b.ease), !i)));
+        }
+        // The inner movements of a graphic. What is over before this clip, or comes after it, stands still in it.
+        const begun = new Set<string>();
+        for (const u of made?.turns ?? []) {
+          const sel = `#p${m}-${u.part}`, fresh = !begun.has(u.part), over = u.at + u.takes <= begin + 0.001;
+          if (!made!.html.includes(`data-p="${u.part}"`)) continue;
+          begun.add(u.part);
+          if (over) js.push(`gsap.set("${sel}",${JSON.stringify(u.to)});`);
+          else if (u.at >= end - 0.001) { if (fresh) js.push(`gsap.set("${sel}",${JSON.stringify(u.from)});`); }
+          else go(sel, u.from, u.to, u.at, u.at + u.takes, u.curve ?? CURVES.linear, fresh);
         }
         if (e.blur) {
           let was = "0 0";
@@ -241,7 +261,7 @@ em{font-style:normal;color:${THEME.accent}}
 .cap{width:960px;text-align:center;line-height:1.6;color:#fff}
 .cap span{display:inline;background:rgba(11,11,11,.8);border-radius:18px;padding:6px 26px;font-size:58px;box-decoration-break:clone;-webkit-box-decoration-break:clone}.cap span.large{font-size:74px}
 .free .words{display:inline;font-weight:800;line-height:1.35;border-radius:.3em;padding:.08em .4em;box-decoration-break:clone;-webkit-box-decoration-break:clone;overflow-wrap:anywhere;white-space:pre-wrap}
-.cap em{color:${THEME.keyword};text-decoration:underline;text-decoration-thickness:6px;text-underline-offset:12px}
+${drawnGraphic ? ".made{line-height:1.3;font-weight:700;text-align:left}.made svg{max-width:none}.sample{text-align:center;font-size:.85em;font-weight:500;color:#fff;opacity:.8;margin-top:.5em;text-shadow:0 .1em .4em #000c}\n" : ""}.cap em{color:${THEME.keyword};text-decoration:underline;text-decoration-thickness:6px;text-underline-offset:12px}
 .end{background:rgba(26,2,6,.84);color:#fff;text-align:center}.cta{position:absolute;top:760px;left:60px;width:960px;font-size:110px;font-weight:800;line-height:1.3;color:${THEME.gold}}.cta-sub{position:absolute;top:1120px;width:1080px;font-size:48px}
 .word{display:inline-block;background:${THEME.gold};border-radius:28px;padding:18px 44px;font-size:92px;font-weight:800;max-width:980px;line-height:1.25;box-shadow:0 12px 34px #0005}
 .lt{position:absolute;left:60px;top:950px;max-width:900px;background:#fff;border-left:16px solid ${THEME.accent};border-radius:18px;padding:22px 40px;text-align:left}.lt b{display:block;font-size:54px;font-weight:800}.lt span{display:block;font-size:36px;font-weight:500}

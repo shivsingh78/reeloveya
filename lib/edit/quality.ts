@@ -134,7 +134,7 @@ export function placement(plan: PlanBody): Found[] {
         if (e.hidden || e.under || (e.opacity ?? 1) < 0.15 || e.moves?.length || Math.min(o.to, to) - Math.max(o.from, from) < 0.1) continue;
         const size = (e.size ?? 0.07) * Math.min(U, V), lines = e.kind === "text" ? Math.max(1, Math.ceil((letters(e.text ?? "") * size * 0.55) / (e.width * U))) : 0;
         const high = e.kind === "text" ? (lines * size * 1.35) / V : (e.width * U * 0.6) / V, wide = e.kind === "text" && lines === 1 ? Math.min(e.width, (letters(e.text ?? "") * size * 0.55) / U) : e.width;
-        if (meets(box, { left: e.x - wide / 2, right: e.x + wide / 2, top: e.y - high / 2, bottom: e.y + high / 2 })) once(`layer${e.id}`, { clip: c.id, time: p.from + Math.max(from, o.from), code: "caption-covered", severity: "major", evidence: `${e.kind === "text" ? `The title "${e.text}"` : e.kind === "video" ? "A video layer" : "A picture"} lies over the captions`, fix: "Move one of them in the editor", confidence: 0.65 });
+        if (meets(box, { left: e.x - wide / 2, right: e.x + wide / 2, top: e.y - high / 2, bottom: e.y + high / 2 })) once(`layer${e.id}`, { clip: c.id, time: p.from + Math.max(from, o.from), code: "caption-covered", severity: "major", evidence: `${e.kind === "text" ? `The title "${e.text}"` : e.kind === "video" ? "A video layer" : e.kind === "graphic" ? "A motion graphic" : "A picture"} lies over the captions`, fix: "Move one of them in the editor", confidence: 0.65 });
       }
     }
   }
@@ -185,6 +185,7 @@ export function missing(plan: PlanBody, media: Pick<EditMedia, "id">[]): Found[]
   const say = (clip: string, time: number, what: string) => gone.push({ clip, time, code: "missing-media", severity: "blocking", evidence: `${what} is used here but is no longer in the project`, confidence: 1 });
   for (const p of placed) for (const id of [...(drawn(p.c)?.assets ?? []), ...(p.c.broll ? [p.c.broll.mediaId] : [])]) if (!has.has(id)) say(p.c.id, p.from, "A picture");
   for (const e of plan.elements ?? []) if (e.asset && !e.hidden && !has.has(e.asset)) say(e.clip, placed.find(p => p.c.id === e.clip)?.from ?? 0, e.kind === "sound" ? "A sound" : e.kind === "video" ? "A video layer" : "A picture");
+  for (const e of plan.elements ?? []) if (!e.hidden && e.fields?.pictures?.some(p => !has.has(p))) say(e.clip, placed.find(p => p.c.id === e.clip)?.from ?? 0, "A picture");
   if (plan.audio.music && !has.has(plan.audio.music.mediaId)) say(plan.clips[0].id, 0, "The background sound");
   return gone;
 }

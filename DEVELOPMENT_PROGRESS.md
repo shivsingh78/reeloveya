@@ -20,7 +20,7 @@ Roadmap to an installable Windows video editor. Branch `feat/professional-ai-stu
 | 1 | Workspace and timeline | Done, tested with generated footage (`3f9bd9f`) |
 | 2 | Free video and sound tracks | Done, tested with generated footage (`2d9199e`) |
 | 3 | Motion engine: keyframes with easing, masks, blur, LUT, noise reduction | Done, tested with generated footage |
-| 4 | 20 or more original templates | Next |
+| 4 | 20 or more original templates | Done, tested with generated footage |
 | 5 | Pictures chosen by meaning, generated assets, reference styles | Not started |
 | 6 | AI Director inside the app, more MCP tools | Not started |
 | 7 | Creative quality judged apart from technical quality | Not started |
@@ -80,6 +80,22 @@ Not checked: real footage, long or 4K layers, many video layers at once, Postgre
 
 Found and fixed on the way: a movement running over a cut jumped back for one frame, and layers at exactly 0.0 s were missing on the canvas.
 Not checked: real recordings with real noise, colour tables from a grading program, and live playback leaves out smears and colour.
+
+### Step 4: motion graphics
+24 original graphics in `lib/edit/templates.ts`, each a layer on a track of its own: words (5), numbers (5), cards (5), labels (4), app
+scenes (4) and a closing card. Each takes its own words, figures, pictures and colours; what it does not use is refused with the reason.
+Drawn scenes of apps are marked "Illustration". The gallery is under Effects; its small pictures come from the same drawing code.
+A sheet of all of them is in `docs/motion-graphics.png`, made with sample words.
+
+| Check | Result |
+|---|---|
+| Unit | 204 of 204; two new: all 24 filmed in a browser (they move, rest inside the frame, do not depend on the order of asking or on a cut) and no markup can be carried into the page |
+| Browser | 338 checks in eleven suites. All 24 graphics: canvas against finished file at two moments, most different 0.69% of 3x3 blocks; the same picture moved by 3 pixels scores 5.5% |
+| Providers | 17 of 17, with stand-ins |
+| Old projects | All 32 stored versions and a generated old-style project: identical |
+
+Not checked: Hindi or very long text in the graphics, 16:9 and 1:1, real footage, and nobody has judged how they look in motion.
+The next work on them is in `docs/STUDIO-UPGRADE.md`.
 
 ### Windows build 0.1.0 (from `625f26d`)
 - `C:\ReeloveyaBuild\release\Reeloveya-Setup-0.1.0.exe`, 384,809,936 bytes, SHA-256

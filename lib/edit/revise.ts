@@ -1,5 +1,6 @@
 /** Feedback becomes a short list of typed operations applied to the existing timeline. Everything a
  *  request does not mention stays exactly as it was. */
+import { GRAPHICS } from "./templates.ts";
 import { isDeepStrictEqual } from "node:util";
 import { keyword, phrases, sceneFor, trackFor, type Context } from "./director.ts";
 import { AppError } from "../store.ts";
@@ -59,7 +60,7 @@ export type Op =
   | { op: "transitionAt"; type: "cut" | "fade"; time: number };
 
 const round = (n: number) => Math.round(n * 1000) / 1000;
-const layerName = (e: Element) => e.kind === "text" ? `Title "${e.text}"` : { image: "Picture", video: "Video layer", sound: "Sound" }[e.kind];
+const layerName = (e: Element) => e.kind === "text" ? `Title "${e.text}"` : e.kind === "graphic" ? `Graphic "${GRAPHICS[e.template!]?.name ?? e.template}"` : { image: "Picture", video: "Video layer", sound: "Sound" }[e.kind];
 /** Which layer an operation changes. A locked layer refuses it, whoever asks. */
 const LAYER: Partial<Record<Op["op"], string>> = {
   ...Object.fromEntries(["removeClips", "trimClip", "cutRange", "cutSource", "split", "keyframes", "move", "restore", "transition", "transitionAt", "zoom", "speed", "color", "lut", "cameraBlur", "aspect", "framing", "targetDuration", "broll"].map(o => [o, "video"])),
@@ -328,6 +329,7 @@ export function applyOps(input: PlanBody, ops: Op[], sources: Source[], about = 
       const list = body.elements ?? [], e = list.find(x => x.id === o.id) ?? fail(`There is no layer ${o.id}.`), placed = place(body.clips), t = shows(placed, e);
       if (!t || o.at < 0.2 || o.at > e.seconds - 0.2) return fail(`Layer ${e.id} can be divided between 0.2 and ${round(e.seconds - 0.2)} s after it appears.`);
       if ((e.enter && e.enter.seconds > o.at) || (e.exit && e.exit.seconds > e.seconds - o.at)) fail(`Layer ${e.id} cannot be divided while it comes or goes.`);
+      if (e.kind === "graphic") fail(`${layerName(e)} moves as one piece, so it cannot be divided. Make it shorter instead.`);
       const host = placed.findLast(p => p.from <= t.from + o.at + 1e-6)!, moves = e.moves?.filter(m => m.at > o.at).map(m => ({ ...m, at: round(m.at - o.at) }));
       // A movement that is cut in two keeps its curve: each half gets its part of it.
       const full = e.moves ? pathOf(e) : [], to = full.findIndex(q => q.at > o.at + 0.001), leg = to > 0 && full[to].ease ? { curve: curveOf(full[to].ease), u: (o.at - full[to - 1].at) / (full[to].at - full[to - 1].at) } : undefined;

@@ -3,7 +3,9 @@ import { useEffect, useState } from "react";
 import { CAPTION_SIZE, FLOATING } from "@/lib/edit/scene-markup";
 import { place, shows, type Placed } from "@/lib/edit/timeline";
 import { curveOf } from "@/lib/edit/motion";
-import type { Ease, EditMedia, EditPlan, Element, FontName, Reveal } from "@/lib/edit/types";
+import { GRAPHICS } from "@/lib/edit/templates";
+import type { FieldName } from "@/lib/edit/templates";
+import type { Ease, EditMedia, EditPlan, Element, Fields, FontName, Reveal } from "@/lib/edit/types";
 import type { Operation } from "@/lib/mcp/editor-schema";
 import type { Edits } from "./use-edits";
 import type { Selection } from "./layers";
@@ -56,6 +58,31 @@ function Comes({ label, value, longest, disabled, set }: { label: string; value?
     <Choice label={label} value={value?.kind ?? "none"} options={[["none", "Simply there"], ...REVEALED] as [string, string][]} disabled={disabled || longest < 0.1} set={k => set(k === "none" ? null : { ...value, kind: k as Reveal["kind"], seconds: value?.seconds ?? r2(Math.min(0.5, longest)) })} />
     {value && <Num label="Takes" unit="s" value={value.seconds} min={0.1} max={Math.min(3, longest)} disabled={disabled} set={seconds => set({ ...value, seconds })} />}
   </div></div>;
+}
+/** What a motion graphic says, and its colours. Only what this graphic uses is offered. */
+function GraphicFields({ e, media, off, set, release }: { e: Element; media: Omit<EditMedia, "file">[]; off: boolean; set: (o: Partial<Extract<Operation, { op: "layer_edit" }>>, hold?: boolean) => void; release: () => void }) {
+  const t = GRAPHICS[e.template!], f = e.fields ?? {}, uses = (k: FieldName) => t.needs.includes(k) || !!t.may?.includes(k), must = (k: FieldName) => t.needs.includes(k);
+  const put = (o: Partial<Fields>, hold = false) => set({ fields: Object.fromEntries(Object.entries({ ...f, ...o }).filter(([, v]) => v !== undefined)) }, hold);
+  const say = (k: "title" | "subtitle", v: string) => put({ [k]: v || (must(k) ? " " : undefined) }, true), items = f.items ?? [], stills = media.filter(m => m.role === "broll" && !m.probe.duration);
+  return <>
+    <Group title="What it says">
+      {uses("title") && <Words label="Text" value={f.title ?? ""} max={90} disabled={off} type={v => say("title", v)} send={release} />}
+      {uses("subtitle") && <Words label="Second text" value={f.subtitle ?? ""} max={90} disabled={off} type={v => say("subtitle", v)} send={release} />}
+      {(uses("value") || uses("unit")) && <div className="grid grid-cols-3 gap-2">{uses("value") && <Num label="Number" value={f.value ?? 0} min={-1e9} max={1e9} step={1} disabled={off} set={value => put({ value })} />}{uses("of") && <Num label="Out of" value={f.of ?? 100} min={1} max={1e9} step={1} disabled={off} set={of => put({ of })} />}
+        {uses("unit") && <label className="block min-w-0"><span className="mb-1 block text-xs text-mute">Unit</span><input className="field" maxLength={8} value={f.unit ?? ""} disabled={off} onChange={x => put({ unit: x.target.value || undefined }, true)} onBlur={release} /></label>}</div>}
+      {uses("items") && <div className="space-y-2">{items.map((it, i) => <div key={i} className="flex items-end gap-2"><div className="min-w-0 flex-1"><Words label={`Line ${i + 1}`} value={it.text} max={60} disabled={off} type={v => put({ items: items.map((x, n) => n === i ? { ...x, text: v || " " } : x) }, true)} send={release} /></div>
+        {t.numbers && <div className="w-20"><Num label="Value" value={it.value ?? 0} min={0} max={1e9} step={1} disabled={off} set={value => put({ items: items.map((x, n) => n === i ? { ...x, value } : x) })} /></div>}
+        <button type="button" className="btn shrink-0 px-2" aria-label={`Remove line ${i + 1}`} disabled={off || (must("items") && items.length <= t.items![0])} onClick={() => put({ items: items.length > 1 ? items.filter((_, n) => n !== i) : undefined })}>×</button></div>)}
+        {items.length < t.items![1] && <button type="button" className="btn" disabled={off} onClick={() => put({ items: [...items, { text: "New line", ...(t.numbers ? { value: 1 } : {}) }] })}>Add a line</button>}</div>}
+      {uses("pictures") && <Choice label="Picture" value={f.pictures?.[0] ?? ""} options={[...(must("pictures") && f.pictures?.length ? [] : [["", stills.length ? "None" : "Import a picture first"] as [string, string]]), ...stills.map(m => [m.id, m.name] as [string, string])]} disabled={off || !stills.length} set={v => put({ pictures: v ? [v] : undefined })} />}
+    </Group>
+    <Group title="Look"><div className="grid grid-cols-2 gap-2">
+      <Choice label="Font" value={e.font ?? "poppins"} options={Object.entries(FONT_NAMES) as [FontName, string][]} disabled={off} set={font => set({ font })} />
+      <Colour label="Accent" value={e.accent} standard={t.look?.accent ?? "#7c5cff"} disabled={off} set={v => set({ accent: v ?? t.look?.accent ?? "#7c5cff" })} />
+      <Colour label="Text colour" value={e.color} standard={t.look?.color ?? "#ffffff"} disabled={off} set={v => set({ color: v ?? t.look?.color ?? "#ffffff" })} />
+      {t.look?.background && <Colour label="Card" value={e.background} standard={t.look.background} disabled={off} set={background => set({ background })} />}
+    </div>{t.mock && <p className="text-xs text-mute">This scene is drawn, so the video marks it as an illustration.</p>}</Group>
+  </>;
 }
 const ALIGN: ["left" | "center" | "right", string][] = [["left", "Left"], ["center", "Centre"], ["right", "Right"]];
 
@@ -121,7 +148,7 @@ export function Inspector({ plan, media, at, selection, onSelect, edits, disable
     const since = r3(at.time - (shows(place(plan.clips), e)?.from ?? at.time)), here = since >= 0 && since <= e.seconds;
     const edge = (side: "l" | "t" | "r" | "b", v: number) => { let { x, y, w, h } = crop; const k = Math.max(0, Math.min(0.9, v / 100)); if (side === "l") { w = x + w - k; x = k; } if (side === "t") { h = y + h - k; y = k; } if (side === "r") w = 1 - k - x; if (side === "b") h = 1 - k - y; if (w >= 0.05 && h >= 0.05) set({ crop: x || y || w < 1 || h < 1 ? { x: r3(x), y: r3(y), w: r3(w), h: r3(h) } : null }); };
     const mark = (el: Element) => { const old = (el.moves ?? []).filter(m => Math.abs(m.at - since) > 0.05), last = old.findLast(m => m.at < since); set({ moves: [...old, { at: since, x: el.x, y: el.y, scale: last?.scale ?? 1 }].sort((a, b) => a.at - b.at) }); };
-    name = { text: "Title", image: "Picture", video: "Video layer", sound: "Sound" }[e.kind];
+    name = { text: "Title", image: "Picture", video: "Video layer", sound: "Sound", graphic: GRAPHICS[e.template ?? ""]?.name ?? "Motion graphic" }[e.kind];
     const file = media.find(m => m.id === e.asset), plays = e.kind === "video" || e.kind === "sound", whole = file?.probe.duration ?? 600, loud = e.volume ?? (e.kind === "sound" ? 1 : 0);
     body = <>
       {lockedNote(e.id)}
@@ -131,6 +158,7 @@ export function Inspector({ plan, media, at, selection, onSelect, edits, disable
         <Range label="Letter height" value={e.size ?? 0.07} min={0.02} max={0.4} step={0.005} show={v => `${(v * 100).toFixed(1)}%`} disabled={off} set={size => set({ size })} />
         <div className="grid grid-cols-2 gap-2"><Colour label="Colour" value={e.color} standard="#ffffff" disabled={off} set={v => set({ color: v ?? "#ffffff" })} /><Colour label="Background" value={e.background} standard="#0b0b0b" clear="None" disabled={off} set={background => set({ background })} /></div>
       </Group>}
+      {e.kind === "graphic" && GRAPHICS[e.template!] && <GraphicFields key={e.id} e={e} media={media} off={off} set={set} release={release} />}
       {plays && <Group title="Sound">
         {file?.probe.hasAudio ? <>
           <Range label="Volume" value={loud} min={0} max={1.5} step={0.05} disabled={off} set={volume => set({ volume })} />

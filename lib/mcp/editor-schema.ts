@@ -1,7 +1,8 @@
 /** What an AI app may ask of the editor. Shared by the MCP bridge, which shows it, and the app, which enforces it.
  *  Times are seconds in the original footage, so they stay true however much has been cut before them. */
 import { z } from "zod";
-import { easeSchema, moveSchema, revealSchema } from "../edit/motion-schema.ts";
+import { GRAPHIC_IDS, GRAPHICS } from "../edit/templates.ts";
+import { easeSchema, fieldsSchema, moveSchema, revealSchema } from "../edit/motion-schema.ts";
 import { LAYOUTS, TEMPLATES } from "../edit/types.ts";
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,40}$/);
@@ -17,6 +18,11 @@ const look = {
   enter: revealSchema.nullable().optional().describe("How it comes. left, right, top, bottom: from that side of the frame. wipe, wipeUp and iris uncover it. null: it is simply there"), exit: revealSchema.nullable().optional().describe("How it goes, in its last seconds"),
   mask: z.enum(["round", "circle"]).nullable().optional().describe("Pictures and videos: round corners, or a round window on the middle"), border: colour.nullable().optional(), shadow: z.boolean().optional(),
   motion_blur: z.number().min(0).max(1).optional().describe("Smear while it moves. 0.5 looks like film, 0 is none"),
+};
+/** What each motion graphic takes, in one line for an AI app. */
+export const GRAPHIC_LIST = Object.entries(GRAPHICS).map(([id, t]) => `${id}: ${t.what}. ${[...t.needs, ...(t.may ?? []).map(f => `${f}?`)].map(f => f.startsWith("items") && t.items ? `${f} ${t.items.join("-")}${t.numbers ? " with value" : ""}` : f).join(", ")}`).join("; ");
+const graphic = {
+  fields: fieldsSchema.extend({ pictures: z.array(z.string().min(1).max(120)).max(4).optional().describe("Names of uploaded pictures") }).optional().describe("Motion graphics: what it says. Replaces all earlier fields"), accent: colour.optional().describe("Motion graphics: the second colour"),
 };
 const media = {
   from: at.optional().describe("Videos and sounds: the second of their own file at which they begin"), volume: z.number().min(0).max(2).optional().describe("Videos and sounds: 1 is as loud as the speech. A video is silent unless given one"),
@@ -39,8 +45,8 @@ export const operation = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("caption_edit"), clip, line, text: z.string().max(90).optional(), start: at.optional(), end: at.optional() }).describe("Change one caption line, by its number in the clip from 1. An empty text removes it. Times are seconds of the footage"),
   z.strictObject({ op: z.literal("caption_add"), clip, text: z.string().min(1).max(90), start: at, end: at }),
   z.strictObject({ op: z.literal("graphic_style"), clip, hidden: z.boolean().optional(), dx: z.number().min(-1).max(1).optional(), dy: z.number().min(-1).max(1).optional(), scale: z.number().min(0.3).max(2.5).optional(), opacity: share.optional() }).describe("Hide, move or resize the graphic of a clip. dx and dy are shares of the frame from its usual place. Graphics that fill a panel can only be hidden"),
-  z.strictObject({ op: z.literal("layer_add"), kind: z.enum(["text", "image", "video", "sound"]), clip, at: at.describe("The moment of the footage at which it appears"), text: z.string().min(1).max(200).optional(), picture: z.string().max(120).optional().describe("Name of the uploaded picture, video or sound"), ...look, ...media }).describe("A free title, picture, video or sound on its own track, above the edit. It may run over cuts and follows the words it was put on. x and y are its middle, as shares of the frame"),
-  z.strictObject({ op: z.literal("layer_edit"), layer, clip: clip.optional(), at: at.optional(), text: z.string().min(1).max(200).optional(), ...look, ...media }),
+  z.strictObject({ op: z.literal("layer_add"), kind: z.enum(["text", "image", "video", "sound", "graphic"]), template: z.enum(GRAPHIC_IDS).optional().describe(`Motion graphics only. ${GRAPHIC_LIST}`), clip, at: at.describe("The moment of the footage at which it appears"), text: z.string().min(1).max(200).optional(), picture: z.string().max(120).optional().describe("Name of the uploaded picture, video or sound"), ...graphic, ...look, ...media }).describe("A free title, picture, video, sound or motion graphic on its own track, above the edit. It may run over cuts and follows the words it was put on. x and y are its middle, as shares of the frame"),
+  z.strictObject({ op: z.literal("layer_edit"), layer, clip: clip.optional(), at: at.optional(), text: z.string().min(1).max(200).optional(), ...graphic, ...look, ...media }),
   z.strictObject({ op: z.literal("layer_split"), layer, at: z.number().min(0.2).max(600) }).describe("Divides a layer in two, so many seconds after it appears"),
   z.strictObject({ op: z.literal("layer_remove"), layer }),
   z.strictObject({ op: z.literal("layer_order"), layer, to: z.number().int().min(1).max(60) }).describe("1 is at the back"),

@@ -54,7 +54,7 @@ export function Canvas({ url, plan, saved, media, at, selection, onSelect, stage
   const source = clip.start + local * (clip.speed ?? 1);
 
   const overlays = useMemo(() => overlaysFor(place(plan.clips), plan.elements)[at.p.i] ?? [], [plan, at.p.i]);
-  const wanted = useMemo(() => [...new Set([...(clip.scene?.assets ?? []), ...overlays.flatMap(o => o.element.asset ?? [])])].filter(id => media.some(m => m.id === id && !m.probe.duration)), [clip, overlays, media]);
+  const wanted = useMemo(() => [...new Set([...(clip.scene?.assets ?? []), ...overlays.flatMap(o => [...(o.element.asset ? [o.element.asset] : []), ...(o.element.fields?.pictures ?? [])])])].filter(id => media.some(m => m.id === id && !m.probe.duration)), [clip, overlays, media]);
   useEffect(() => { let on = true; void Promise.all(wanted.map(async id => [id, await asData(`${url}/media/${id}`)] as const)).then(x => on && setImages(i => x.some(([id, d]) => i[id] !== d) ? { ...i, ...Object.fromEntries(x) } : i)); return () => { on = false; }; }, [wanted, url]);
   // A video layer stands still at this moment of its own file. The last still stays until the next one is there.
   const scenes = useMemo(() => overlays.filter(o => o.element.kind === "video" && local >= o.from - 0.001 && local < o.to).map(o => ({ id: o.element.id, asset: o.element.asset!, t: ((o.element.from ?? 0) + Math.max(0, local - o.from)).toFixed(2) })), [overlays, local]), seen = scenes.map(s => `${s.id}|${s.asset}|${s.t}`).join();

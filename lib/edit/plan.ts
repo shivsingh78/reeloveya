@@ -1,7 +1,8 @@
 /** Editing plans. The model picks segments and style from a closed set; code owns every timestamp. */
 import { pauseCuts } from "./pauses.ts";
 import { z } from "zod";
-import { easeSchema, moveSchema, revealSchema } from "./motion-schema.ts";
+import { GRAPHIC_IDS, graphicProblem } from "./templates.ts";
+import { easeSchema, fieldsSchema, moveSchema, revealSchema } from "./motion-schema.ts";
 import { runTask } from "../ai/service.ts";
 import { data as block } from "../ai/prompts.ts";
 import { editingProblem, NAMES } from "../ai/registry.ts";
@@ -24,9 +25,10 @@ const PAD = 0.15;
 const time = z.number().min(0).max(86_400);
 const share = z.number().min(0).max(1), hex = z.string().regex(/^#[0-9a-fA-F]{6}$/), font = z.enum(["poppins", "noto"]), align = z.enum(["left", "center", "right"]);
 export const elementSchema = z.strictObject({
-  id: z.string().regex(/^e\d{1,4}$/), kind: z.enum(["text", "image", "video", "sound"]), clip: z.string().regex(/^c\d+$/), at: time, seconds: z.number().min(0.2).max(600),
+  id: z.string().regex(/^e\d{1,4}$/), kind: z.enum(["text", "image", "video", "sound", "graphic"]), clip: z.string().regex(/^c\d+$/), at: time, seconds: z.number().min(0.2).max(600),
   x: share, y: share, width: z.number().min(0.02).max(1.5), rotation: z.number().min(-180).max(180).optional(), opacity: share.optional(), under: z.literal(true).optional(), hidden: z.literal(true).optional(),
   text: z.string().min(1).max(200).optional(), font: font.optional(), size: z.number().min(0.02).max(0.4).optional(), color: hex.optional(), background: hex.optional(), align: align.optional(),
+  template: z.enum(GRAPHIC_IDS).optional(), accent: hex.optional(), fields: fieldsSchema.extend({ pictures: z.array(z.string().min(1)).max(4).optional() }).optional(),
   asset: z.string().min(1).optional(), crop: z.strictObject({ x: share, y: share, w: z.number().min(0.05).max(1), h: z.number().min(0.05).max(1) }).refine(c => c.x + c.w <= 1.001 && c.y + c.h <= 1.001, "the crop reaches outside the picture").optional(),
   from: time.optional(), volume: z.number().min(0).max(2).optional(), fadeIn: z.number().min(0).max(10).optional(), fadeOut: z.number().min(0).max(10).optional(), duck: z.number().min(6).max(40).optional(),
   moves: z.array(moveSchema).min(1).max(20).optional(),
@@ -104,7 +106,9 @@ export function validatePlan(plan: unknown, projectId: string, media: EditMedia[
   const ids = new Set(p.clips.map(c => c.id)), mine = (id: string, role: string) => media.some(x => x.id === id && x.projectId === projectId && x.role === role);
   for (const e of p.elements ?? []) {
     if (!ids.has(e.clip)) bad(`layer ${e.id} belongs to a clip that is not there`);
-    if (e.kind === "text" ? !e.text : !e.asset) bad(`layer ${e.id} has nothing to show`);
+    if (e.kind === "text" ? !e.text : e.kind === "graphic" ? !e.template || !e.fields : !e.asset) bad(`layer ${e.id} has nothing to show`);
+    if (e.kind === "graphic") { const why = graphicProblem(e.template!, e.fields!); if (why) bad(why); for (const id of e.fields!.pictures ?? []) { const m = media.find(x => x.id === id && x.projectId === projectId); if (m?.role !== "broll" || m.probe.duration) bad(`layer ${e.id} uses a picture that is not in this project`); } }
+    else if (e.template || e.fields || e.accent) bad(`layer ${e.id} is not a graphic`);
     const file = media.find(x => x.id === e.asset && x.projectId === projectId);
     if (e.kind === "image" && (file?.role !== "broll" || file.probe.duration)) bad(`layer ${e.id} uses a picture that is not in this project`);
     if (e.kind === "video" && (!file?.probe.duration || (file.role !== "broll" && file.role !== "raw"))) bad(`layer ${e.id} uses a video that is not in this project`);
@@ -113,7 +117,7 @@ export function validatePlan(plan: unknown, projectId: string, media: EditMedia[
     if (e.moves?.some((k, n) => n && k.at <= e.moves![n - 1].at)) bad(`the positions of layer ${e.id} are not in order`);
     if ((e.enter?.seconds ?? 0) + (e.exit?.seconds ?? 0) > e.seconds + 0.001) bad(`layer ${e.id} stays ${e.seconds} s, which is too short for its entrance and exit`);
     if (e.kind === "sound" && (e.enter || e.exit || e.mask || e.border || e.shadow || e.blur)) bad(`layer ${e.id} is a sound and has no look`);
-    if (e.kind === "text" && (e.mask || e.border || e.shadow)) bad(`layer ${e.id} is text; masks, borders and shadows are for pictures and videos`);
+    if ((e.kind === "text" || e.kind === "graphic") && (e.mask || e.border || e.shadow)) bad(`layer ${e.id} is no picture; masks, borders and shadows are for pictures and videos`);
   }
   if (new Set(p.elements?.map(e => e.id)).size !== (p.elements?.length ?? 0)) bad("layer ids repeat");
   if (p.audio.music && !mine(p.audio.music.mediaId, "music")) bad("the background sound is not in this project");

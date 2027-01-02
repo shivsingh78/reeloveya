@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Eye, EyeOff, Lock, LockOpen, Magnet, Maximize2, Volume2, VolumeX, ZoomIn, ZoomOut } from "lucide-react";
 import { FPS, place, shows, stripOf, WAVE, type Placed } from "@/lib/edit/timeline";
+import { GRAPHICS } from "@/lib/edit/templates";
 import type { Clip, EditMedia, EditPlan, Element } from "@/lib/edit/types";
 import type { Operation } from "@/lib/mcp/editor-schema";
 import type { Selection } from "./layers";
@@ -177,9 +178,9 @@ export function Timeline({ url, plan, placed, media, words, total, selected, sel
   const layers = (list: Element[]) => {
     const rows: number[] = [], all = list.flatMap(e => { const el = wanted.element?.id === e.id ? wanted.element : e, w = shows(placed, el); if (!w) return []; let row = rows.findIndex(end => end <= w.from + 0.001); if (row < 0) row = rows.length; rows[row] = w.to; return [{ e: el, w, row }]; });
     return { height: Math.max(1, rows.length) * 26 + 2, items: all.map(({ e, w, row }) => {
-      const f = file(e.asset), name = e.text ?? f?.name ?? "Picture", wide = Math.max(8, x(Math.min(length, w.to) - w.from)), picked = selection.kind === "layer" && selection.id === e.id, can = !shut(e.id);
+      const f = file(e.asset), name = e.text ?? (e.template ? GRAPHICS[e.template]?.name : undefined) ?? f?.name ?? "Picture", wide = Math.max(8, x(Math.min(length, w.to) - w.from)), picked = selection.kind === "layer" && selection.id === e.id, can = !shut(e.id);
       return (
-        <div key={e.id} data-layer-bar={e.id} className={`absolute h-6 overflow-hidden rounded ${{ text: "bg-[#1d4f6e]", image: "bg-[#2f5d4a]", video: "bg-[#2f5d4a]", sound: "bg-[#4a3a75]" }[e.kind]} ${picked ? "outline outline-2 outline-accent" : ""} ${e.hidden ? "opacity-40" : ""}`} style={{ left: x(w.from), width: wide, top: row * 26 + 2 }}>
+        <div key={e.id} data-layer-bar={e.id} className={`absolute h-6 overflow-hidden rounded ${{ text: "bg-[#1d4f6e]", image: "bg-[#2f5d4a]", video: "bg-[#2f5d4a]", sound: "bg-[#4a3a75]", graphic: "bg-[#1d4f6e]" }[e.kind]} ${picked ? "outline outline-2 outline-accent" : ""} ${e.hidden ? "opacity-40" : ""}`} style={{ left: x(w.from), width: wide, top: row * 26 + 2 }}>
           {f && (e.kind === "video" || e.kind === "sound") && <Art url={url} file={f} kind={e.kind === "video" ? "strip" : "wave"} start={e.from ?? 0} end={(e.from ?? 0) + (wide / pps)} width={wide} height={24} gain={e.volume ?? 1} />}
           <button type="button" title={name} className={`relative h-full w-full touch-none truncate [text-shadow:0_1px_2px_#000] px-2 text-left text-xs ${can ? "cursor-grab" : ""}`} {...grab("layer", e.id, 0, can)} onClick={press(() => onPick({ kind: "layer", id: e.id }))}>{name}</button>
           {can && <span aria-hidden data-grip={`${e.id}-start`} className={`${grip} left-0`} {...grab("enter", e.id)} />}
@@ -188,7 +189,7 @@ export function Timeline({ url, plan, placed, media, words, total, selected, sel
       );
     }) };
   };
-  const texts = layers((plan.elements ?? []).filter(e => e.kind === "text")), images = layers((plan.elements ?? []).filter(e => e.kind === "image" || e.kind === "video")), sounds = layers((plan.elements ?? []).filter(e => e.kind === "sound")), cutaways = placed.filter(p => p.c.broll), m = plan.audio.music, sound = file(m?.mediaId), voice = plan.audio.volume ?? 1;
+  const texts = layers((plan.elements ?? []).filter(e => e.kind === "text" || e.kind === "graphic")), images = layers((plan.elements ?? []).filter(e => e.kind === "image" || e.kind === "video")), sounds = layers((plan.elements ?? []).filter(e => e.kind === "sound")), cutaways = placed.filter(p => p.c.broll), m = plan.audio.music, sound = file(m?.mediaId), voice = plan.audio.volume ?? 1;
   const setMusic = (volume: number): Operation => ({ op: "music", file: sound!.name, volume, ...(m!.from ? { from: m!.from } : {}), fade_in: m!.fadeIn ?? 0, fade_out: m!.fadeOut ?? 0, under: m!.under });
 
   return (

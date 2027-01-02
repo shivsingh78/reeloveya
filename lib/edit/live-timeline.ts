@@ -1,4 +1,5 @@
 /** Direct changes to a timeline, by a person or an outside AI app. Each call makes one new version or none. */
+import { GRAPHICS } from "./templates.ts";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { Principal } from "../auth.ts";
@@ -14,7 +15,7 @@ import type { Source } from "./select.ts";
 import { owned } from "./service.ts";
 import { contentWords, cueWords, figures, sameWord } from "./sound.ts";
 import { grounded, incomplete, withNeed } from "./storyboard.ts";
-import type { Clip, EditMedia, EditPlan, EditProject, PlanBody, SceneSpec } from "./types.ts";
+import type { Clip, EditMedia, EditPlan, EditProject, PlanBody, SceneSpec, Fields } from "./types.ts";
 import { addPlan, latestVersion, planAt } from "./versions.ts";
 
 const round = (n: number) => Math.round(n * 1000) / 1000;
@@ -65,6 +66,13 @@ function graphic(o: Extract<Operation, { op: "graphic" }>, c: Clip, assets: Edit
 function translate(o: Operation, body: PlanBody, sources: Source[], media: EditMedia[], project: EditProject, own: boolean): Op[] {
   const assets = media.filter(m => m.role === "broll"), said = () => sources.flatMap(s => s.analysis.transcript.segments.map(t => t.text)).concat(body.clips.flatMap(x => x.captions.map(q => q.text))).join(" ");
   const written = (s: string) => { if (!own && grounded(s, `${said()} ${project.brand ?? ""}`) === null) throw new AppError(`"${s}" states a figure or a claim that is not said in the footage`, 422); return s; };
+  /** The words and figures of a motion graphic, checked like any other text, and its pictures by id. */
+  const shown = ({ pictures, ...f }: Omit<Fields, "pictures"> & { pictures?: string[] }): Fields => {
+    for (const x of [f.title, f.subtitle, ...(f.items ?? []).map(i => i.text)]) if (x) written(x);
+    for (const v of [f.value, f.of === 100 ? undefined : f.of, ...(f.items ?? []).map(i => i.value)]) if (v !== undefined) written(String(v));
+    if (f.unit?.trim()) written(f.unit);
+    return { ...f, ...(pictures?.length ? { pictures: pictures.map(p => media.find(m => (m.name === p || m.id === p) && m.role === "broll" && !m.probe.duration)?.id ?? (() => { throw new AppError(`There is no uploaded picture called "${p}"`, 422); })()) } : {}) };
+  };
   const find = (name: string): string => {
     if (!name.startsWith("@")) return name;
     const t = Number(name.slice(1)), hits = body.clips.filter(c => t >= c.start && t < c.end);
@@ -97,23 +105,24 @@ function translate(o: Operation, body: PlanBody, sources: Source[], media: EditM
     case "caption_add": return [{ op: "captionAdd", clip: one(o.clip).id, text: written(o.text), start: o.start, end: o.end }];
     case "graphic_style": return [{ op: "sceneStyle", clip: one(o.clip).id, hidden: o.hidden, dx: o.dx, dy: o.dy, scale: o.scale, opacity: o.opacity }];
     case "layer_add": {
-      const c = one(o.clip), { op: _op, clip: _clip, picture, under, hidden, background, crop, moves, from, volume, fade_in, fade_out, duck, enter, exit, mask, border, shadow, motion_blur, ...rest } = o, plays = o.kind === "video" || o.kind === "sound";
+      const c = one(o.clip), { op: _op, clip: _clip, picture, under, hidden, background, crop, moves, from, volume, fade_in, fade_out, duck, enter, exit, mask, border, shadow, motion_blur, fields, ...rest } = o, plays = o.kind === "video" || o.kind === "sound";
       if (o.at < c.start || o.at >= c.end) throw new AppError(`${o.at} s is outside clip ${c.id} (${c.start} to ${c.end} s)`, 422);
       const fits = (m: EditMedia) => m.name === picture && (o.kind === "image" ? m.role === "broll" && !m.probe.duration : o.kind === "video" ? (m.role === "broll" || m.role === "raw") && m.probe.duration > 0 : m.role === "music");
-      const asset = o.kind === "text" ? undefined : media.find(fits) ?? (() => { throw new AppError(`There is no uploaded ${{ image: "picture", video: "video", sound: "sound" }[o.kind as "image"]} called "${picture ?? ""}"`, 422); })();
+      const t = o.kind === "graphic" ? GRAPHICS[o.template ?? ""] ?? (() => { throw new AppError(`Name the graphic in "template". There are: ${Object.keys(GRAPHICS).join(", ")}`, 422); })() : undefined;
+      const asset = o.kind === "text" || t ? undefined : media.find(fits) ?? (() => { throw new AppError(`There is no uploaded ${{ image: "picture", video: "video", sound: "sound" }[o.kind as "image"]} called "${picture ?? ""}"`, 422); })();
       if (o.kind === "text") written(o.text ?? "");
       if (!plays && [from, volume, fade_in, fade_out, duck].some(v => v !== undefined)) throw new AppError(`A ${o.kind} layer makes no sound. from, volume, fades and duck are for video and sound layers`, 422);
       const left = plays ? round(asset!.probe.duration - (from ?? 0)) : Infinity;
       if (left < 0.2) throw new AppError(`"${asset!.name}" is only ${asset!.probe.duration.toFixed(1)} s long`, 422);
-      const seconds = o.seconds ?? Math.min(left, o.kind === "sound" ? 600 : o.kind === "video" ? 5 : 3), loud = o.kind === "sound" ? volume ?? 0.6 : volume, low = duck === undefined ? 12 : duck;
-      return [{ op: "layerAdd", layer: { ...rest, clip: c.id, seconds, x: o.x ?? 0.5, y: o.y ?? (o.kind === "video" ? 0.5 : 0.3), width: o.width ?? (o.kind === "text" ? 0.85 : o.kind === "video" ? 1 : 0.5), ...(asset ? { asset: asset.id } : {}), ...(under ?? o.kind === "video" ? { under: true } : {}), ...(hidden ? { hidden: true } : {}), ...(background ? { background } : {}), ...(crop ? { crop } : {}), ...(moves?.length ? { moves } : {}),
+      const seconds = o.seconds ?? t?.seconds ?? Math.min(left, o.kind === "sound" ? 600 : o.kind === "video" ? 5 : 3), loud = o.kind === "sound" ? volume ?? 0.6 : volume, low = duck === undefined ? 12 : duck;
+      return [{ op: "layerAdd", layer: { ...rest, clip: c.id, seconds, ...(t ? { fields: shown(fields ?? {}) } : fields ? { fields: shown(fields) } : {}), x: o.x ?? t?.x ?? 0.5, y: o.y ?? t?.y ?? (o.kind === "video" ? 0.5 : 0.3), width: o.width ?? t?.width ?? (o.kind === "text" ? 0.85 : o.kind === "video" ? 1 : 0.5), ...(asset ? { asset: asset.id } : {}), ...(under ?? o.kind === "video" ? { under: true } : {}), ...(hidden ? { hidden: true } : {}), ...(background ? { background } : {}), ...(crop ? { crop } : {}), ...(moves?.length ? { moves } : {}),
         ...(enter ? { enter } : {}), ...(exit ? { exit } : {}), ...(mask ? { mask } : {}), ...(border ? { border } : {}), ...(shadow ? { shadow: true } : {}), ...(motion_blur ? { blur: Math.max(0.1, motion_blur) } : {}),
         ...(from ? { from } : {}), ...(loud !== undefined ? { volume: loud } : {}), ...(fade_in ? { fadeIn: fade_in } : {}), ...(fade_out ? { fadeOut: fade_out } : {}), ...(plays && loud !== undefined && low ? { duck: low } : {}) } }];
     }
     case "layer_edit": {
-      const { op: _op, layer, clip, moves, under, hidden, fade_in, fade_out, shadow, motion_blur, ...set } = o;
+      const { op: _op, layer, clip, moves, under, hidden, fade_in, fade_out, shadow, motion_blur, fields, ...set } = o;
       if (o.text) written(o.text);
-      return [{ op: "layerEdit", id: layer, set: { ...set, ...(clip ? { clip: one(clip).id } : {}), ...(moves ? { moves: moves.length ? moves : null } : {}), ...(under !== undefined ? { under: under || null } : {}), ...(hidden !== undefined ? { hidden: hidden || null } : {}), ...(fade_in !== undefined ? { fadeIn: fade_in || null } : {}), ...(fade_out !== undefined ? { fadeOut: fade_out || null } : {}), ...(shadow !== undefined ? { shadow: shadow || null } : {}), ...(motion_blur !== undefined ? { blur: motion_blur ? Math.max(0.1, motion_blur) : null } : {}) } }];
+      return [{ op: "layerEdit", id: layer, set: { ...set, ...(fields ? { fields: shown(fields) } : {}), ...(clip ? { clip: one(clip).id } : {}), ...(moves ? { moves: moves.length ? moves : null } : {}), ...(under !== undefined ? { under: under || null } : {}), ...(hidden !== undefined ? { hidden: hidden || null } : {}), ...(fade_in !== undefined ? { fadeIn: fade_in || null } : {}), ...(fade_out !== undefined ? { fadeOut: fade_out || null } : {}), ...(shadow !== undefined ? { shadow: shadow || null } : {}), ...(motion_blur !== undefined ? { blur: motion_blur ? Math.max(0.1, motion_blur) : null } : {}) } }];
     }
     case "layer_split": return [{ op: "layerSplit", id: o.layer, at: o.at }];
     case "layer_remove": return [{ op: "layerRemove", id: o.layer }];

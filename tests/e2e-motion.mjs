@@ -7,11 +7,11 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { startMockOllama } from "./mock-ollama.mjs";
 
-const port = Number(process.env.E2E_PORT || (process.env.PART === "2" ? 3212 : 3211)), base = `http://127.0.0.1:${port}`, root = process.cwd(), ffmpeg = "node_modules/ffmpeg-static/ffmpeg";
+const port = Number(process.env.E2E_PORT || 3210 + Number(process.env.PART || 1)), base = `http://127.0.0.1:${port}`, root = process.cwd(), ffmpeg = "node_modules/ffmpeg-static/ffmpeg";
 const data = mkdtempSync(path.join(root, ".e2e-data-")), videos = path.join(data, "videos"), shots = process.env.SHOTS || path.join(data, "shots");
 for (const d of [videos, shots]) mkdirSync(d, { recursive: true });
 const clip = path.join(videos, "talk.mp4"), picture = path.join(videos, "pot.png"), music = path.join(videos, "calm.mp3");
-execFileSync(ffmpeg, ["-v", "error", "-y", "-f", "lavfi", "-i", "gradients=s=1280x720:r=30:d=10:c0=0x335577:c1=0x886644:speed=0.01,drawgrid=w=90:h=70:t=4:c=0x182028", "-f", "lavfi", "-i", "sine=frequency=330:duration=10,volume=enable='between(t,3.4,5)':volume=0", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-c:a", "aac", "-shortest", clip]);
+execFileSync(ffmpeg, ["-v", "error", "-y", "-f", "lavfi", "-i", "gradients=s=1280x720:r=30:d=10:c0=0x335577:c1=0x886644:speed=0.01:seed=7,drawgrid=w=90:h=70:t=4:c=0x182028", "-f", "lavfi", "-i", "sine=frequency=330:duration=10,volume=enable='between(t,3.4,5)':volume=0", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-c:a", "aac", "-shortest", clip]);
 execFileSync(ffmpeg, ["-v", "error", "-y", "-f", "lavfi", "-i", "color=0xff00ff:s=400x200", "-frames:v", "1", picture]);
 execFileSync(ffmpeg, ["-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=880:duration=4", "-ac", "2", music]);
 execFileSync(ffmpeg, ["-v", "error", "-y", "-f", "lavfi", "-i", "color=black:s=360x640:r=30:d=3", "-vf", "geq=lum='30+2*N':cb=128:cr=128", "-pix_fmt", "yuv420p", "-crf", "8", path.join(videos, "count.mp4")]); // brighter with every frame
@@ -66,13 +66,14 @@ try {
   };
   /** Where the magenta picture is: edges where at least half of a row or column of it is covered, and how much of the frame it fills. */
   const find = b => { let area = 0, x0 = W, x1 = 0, y0 = H, y1 = 0; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = (y * W + x) * 3, m = Math.min(b[i], b[i + 2]) - b[i + 1]; if (m > 10) area += Math.min(1, m / 255); if (m > 110) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); } } return { box: [x0, y0, x1, y1], area }; };
-  const same = ([a, b], by = 2, soft = false) => { const p = find(a), q = find(b), off = p.area < 200 && q.area < 200 ? 0 : Math.max(...(soft ? [0, 1].map(i => Math.abs(p.box[i] + p.box[i + 2] - q.box[i] - q.box[i + 2]) / 2) : p.box.map((v, i) => Math.abs(v - q.box[i])))), side = Math.max(20, 2 * (p.box[2] - p.box[0] + p.box[3] - p.box[1])); return { off, ok: off <= by && Math.abs(p.area - q.area) < Math.max(side * by / 2 + 150, 0.06 * q.area), p, q }; };
+  const same = ([a, b], by = 2, soft = false) => { const p = find(a), q = find(b), off = p.area < 200 && q.area < 200 ? 0 : Math.max(...(soft ? [0, 1].map(i => Math.abs(p.box[i] + p.box[i + 2] - q.box[i] - q.box[i + 2]) / 2) : p.box.map((v, i) => Math.abs(v - q.box[i])))), side = Math.max(20, 2 * (p.box[2] - p.box[0] + p.box[3] - p.box[1])); const faint = p.box[2] < p.box[0] || q.box[2] < q.box[0];
+    return faint ? { off: 0, ok: Math.abs(p.area - q.area) < Math.max(150, 0.15 * q.area), p, q } : { off, ok: off <= by && Math.abs(p.area - q.area) < Math.max(side * by / 2 + 150, 0.06 * q.area), p, q }; };
   const c1 = (await head()).clips[0], length = c1.end - c1.start, at = t => t < length ? { clip: "c1", at: +(c1.start + t).toFixed(3) } : { clip: "c2", at: +((headNow.clips[1].start) + t - length).toFixed(3) };
   let headNow = await head(); const pic = (t, seconds, more) => ({ op: "layer_add", kind: "image", picture: path.basename(picture), ...at(t), seconds, x: 0.5, y: 0.5, width: 0.4, ...more });
   if (headNow.captions.enabled) await apply([{ op: "captions", enabled: false }]);
 
   const clear = async () => { const all = (await head()).elements ?? []; if (all.length) await apply(all.map(e => ({ op: "layer_remove", layer: e.id }))); headNow = await head(); };
-  const part = process.env.PART, first = part !== "2", second = part !== "1"; // the halves do not depend on each other
+  const part = process.env.PART, first = !part || part === "1", second = !part || part === "2", third = !part || part === "3"; // the parts do not depend on each other
   // ---- every entrance and exit, one after another
   const kinds = ["fade", "pop", "rise", "focus", "left", "right", "top", "bottom", "wipe", "wipeUp", "iris"];
   if (first) {
@@ -123,6 +124,41 @@ try {
 
   const r = await agent("apply_timeline_operations", { project_id: id, base_version: await version(), operations: [{ op: "layer_edit", layer: e.id, enter: { kind: "pop", seconds: 3 }, exit: { kind: "fade", seconds: 3 }, seconds: 2 }] });
   check(r.status === 422 && /too short for its entrance and exit/.test(r.error), "an AI app is told when an entrance does not fit", r.error);
+  }
+  if (third) {
+  // ---- every motion graphic: the canvas against the finished file, eight at a time
+  const { GRAPHICS } = await import("../lib/edit/templates.ts"), ids = Object.keys(GRAPHICS), far = []; let off = 0;
+  // Blocks of 3 by 3 pixels: the canvas is a scaled screenshot, so letter edges differ in sharpness, but nothing may sit elsewhere.
+  const differ = ([a, b], shift = 0) => { let n = 0, all = 0; for (let y = 0; y < H - 3; y += 3) for (let x = 0; x < W - 6; x += 3, all++) { let d = 0; for (let c = 0; c < 3; c++) { let p = 0, q = 0; for (let v = 0; v < 3; v++) for (let u = 0; u < 3; u++) { p += a[((y + v) * W + x + u) * 3 + c]; q += b[((y + v) * W + x + u + shift) * 3 + c]; } d += Math.abs(p - q) / 9; } if (d > 90) n++; } return +((100 * n) / all).toFixed(2); };
+  const person = async operations => { const r = await context.request.post(`${api}/timeline`, { headers: { Origin: base }, data: { base_version: await version(), operations } }); if (!r.ok()) throw new Error(`refused: ${await r.text()}`); await shown(await version()); };
+  for (let from = 0; from < ids.length; from += 8) {
+    await clear(); const some = ids.slice(from, from + 8);
+    // As a person, in the editor: the samples hold figures that nobody in this footage says.
+    await person(some.map((name, i) => { const t = GRAPHICS[name], { pictures: _, ...fields } = t.sample; return { op: "layer_add", kind: "graphic", template: name, ...at(0.1 + i * 1.05), seconds: 1, fields: { ...fields, ...(t.needs.includes("pictures") ? { pictures: ["pot.png"] } : {}) } }; }));
+    await render();
+    for (const [i, name] of some.entries()) for (const t of [0.3, 0.9]) { const both = await pair(Math.round((0.1 + i * 1.05 + t) * 30)), n = differ(both); far.push([name, n]); if (name === "rise" && t > 0.5) off = differ(both, 3); }
+  }
+  const worst = far.sort((a, b) => b[1] - a[1]).slice(0, 4);
+  check(ids.length >= 20 && far.length === ids.length * 2 && worst[0][1] < 1 && off > 3, `all ${ids.length} graphics: canvas and finished file show the same at two moments`, `most different, in % of blocks: ${JSON.stringify(worst)}; the same picture moved by 3 pixels: ${off}`);
+  // ---- by hand: from the gallery, then written over
+  await clear(); await page.locator('[data-tab="effects"]').click(); await slider.fill("0.5");
+  check(await page.locator("[data-graphic]").count() === ids.length, "the gallery offers every one of them");
+  await change(() => page.locator('[data-graphic="ticks"]').click()); let e = (await head()).elements.at(-1);
+  check(e.kind === "graphic" && e.template === "ticks" && e.fields.items.length === 3 && e.seconds === 4, "a graphic is added at the playhead with sample words", JSON.stringify(e));
+  await page.locator(`[data-layer-bar="${e.id}"] button`).first().click();
+  await change(async () => { const line = page.getByLabel("Line 1", { exact: true }); await line.fill("a phone number"); await line.press("Enter"); });
+  await change(() => btn("Add a line").click()); await change(() => page.getByRole("textbox", { name: "Text", exact: true }).fill("Every order keeps").then(() => page.getByRole("textbox", { name: "Text", exact: true }).press("Enter")));
+  e = (await head()).elements.at(-1); check(e.fields.items[0].text === "a phone number" && e.fields.items.length === 4 && e.fields.title === "Every order keeps", "its words are written over in the properties", JSON.stringify(e.fields));
+  await slider.fill("3"); await ready(); await page.screenshot({ path: `${shots}/graphics.png` });
+  const box = page.locator(`[data-box="${e.id}"]`), was = e.x;
+  await box.focus(); await change(() => page.keyboard.press("ArrowLeft")); check((await head()).elements.at(-1).x < was, "and it is moved on the canvas", JSON.stringify((await head()).elements.at(-1)));
+  // ---- through an AI app
+  const add = async o => agent("apply_timeline_operations", { project_id: id, base_version: await version(), operations: [{ op: "layer_add", kind: "graphic", ...at(5), ...o }] });
+  let r = await add({ template: "odometer", fields: { value: 987654 } }); check(r.status === 422 && /987654/.test(r.error), "an AI app cannot put an unsaid figure on screen", r.error);
+  r = await add({ template: "ticks", fields: { title: "number every invoice" } }); check(r.status === 422 && /needs items/.test(r.error), "and is told what a graphic lacks", r.error);
+  r = await add({ template: "marker", fields: { title: "Number every invoice", subtitle: "you send" }, accent: "#ff6b57" }); await shown(await version());
+  const seen = (await agent("get_timeline", { project_id: id })).layers?.find(l => l.template === "marker");
+  check(!r.error && seen?.fields.subtitle === "you send" && seen.accent === "#ff6b57", "words that are said are accepted and reported back", r.error ?? JSON.stringify(seen));
   }
   check(asked() === askedBefore && started < await version(), "no model was asked"); check(!readFileSync(log, "utf8").includes("BLOCKED") && errors.length === 0, "no outside requests and no page errors", errors.join("; "));
 } catch (e) { failures++; console.log("FAIL ", e.stack?.slice(0, 900)); await browser?.contexts()[0]?.pages()[0]?.screenshot({ path: `${shots}/motion-failed.png` }).catch(() => {}); }

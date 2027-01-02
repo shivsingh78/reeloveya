@@ -70,6 +70,8 @@ export interface SceneSpec {
   /** Set by hand. dx and dy move a floating graphic, as shares of the frame. */
   hidden?: true; dx?: number; dy?: number; scale?: number; opacity?: number;
 }
+/** What a motion graphic shows. Pictures are ids of uploaded files. */
+export interface Fields { title?: string; subtitle?: string; value?: number; of?: number; unit?: string; items?: { text: string; value?: number }[]; pictures?: string[] }
 /** How a position is reached from the one before it: a name, or the two handles of a cubic Bezier curve. */
 export type Ease = "linear" | "smooth" | "in" | "out" | "inOut" | "overshoot" | [number, number, number, number];
 /** How a layer comes or goes. left, right, top and bottom: from or to that side of the frame. */
@@ -95,9 +97,11 @@ export type FontName = "poppins" | "noto";
 export interface CaptionStyle { font?: FontName; color?: string; background?: string; highlight?: string; scale?: number; align?: "left" | "center" | "right"; x?: number; y?: number }
 /** A title, picture, video or sound placed freely in time. Positions are shares of the frame and name its middle. */
 export interface Element {
-  id: string; kind: "text" | "image" | "video" | "sound"; clip: string; at: number; seconds: number; // from this moment of this clip, for so long
+  id: string; kind: "text" | "image" | "video" | "sound" | "graphic"; clip: string; at: number; seconds: number; // from this moment of this clip, for so long
   x: number; y: number; width: number; rotation?: number; opacity?: number; under?: true; hidden?: true;
   text?: string; font?: FontName; size?: number; color?: string; background?: string; align?: "left" | "center" | "right";
+  /** A motion graphic: which one, what it says and its second colour. */
+  template?: string; fields?: Fields; accent?: string;
   asset?: string; crop?: { x: number; y: number; w: number; h: number };
   moves?: { at: number; x: number; y: number; scale: number; rotation?: number; opacity?: number; ease?: Ease }[]; // seconds from its start
   enter?: Reveal; exit?: Reveal;
