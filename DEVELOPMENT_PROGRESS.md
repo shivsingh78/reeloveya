@@ -97,6 +97,12 @@ A sheet of all of them is in `docs/motion-graphics.png`, made with sample words.
 Not checked: Hindi or very long text in the graphics, 16:9 and 1:1, real footage, and nobody has judged how they look in motion.
 The next work on them is in `docs/STUDIO-UPGRADE.md`.
 
+### Safe reanalysis, checked on copies of two real projects (phase D)
+Language set to Hinglish, transcribed again, captions taken from the new words, then undone, on scratch copies of `6edcaf70` and
+`89ad63fb`: cuts, zooms, graphics, layers and sound unchanged; earlier versions and AI access unchanged; the replaced transcript kept; the
+footage unchanged. `89ad63fb` kept its 28 hand-set caption lines. Cancelling a transcription was not tried in this check.
+Seen in the result: English words the model wrote in Devanagari come out phonetically in Roman ("mesej", "kriyet"). Open.
+
 ### Transcription reliability (phase B)
 Causes, confirmed with the local model on a copy of a 52 s Hindi recording:
 - Automatic took it for English (63% sure) and the model translated it.
