@@ -43,14 +43,14 @@ function Art({ url, file, kind, start, end, width, height, gain = 1, loop }: { u
   return <canvas ref={ref} aria-hidden data-art={kind} className="pointer-events-none absolute inset-0 h-full w-full" />;
 }
 
-type Kind = "start" | "end" | "move" | "layer" | "stay" | "from" | "to" | "key";
+type Kind = "start" | "end" | "move" | "layer" | "stay" | "enter" | "from" | "to" | "key";
 interface Drag { kind: Kind; id: string; n: number; x: number; dx: number; at: number; on: boolean; version: number; sent?: boolean }
 
 /** Every track on one time scale. What is dragged is shown at once; letting go makes one version through the same
  *  operations an AI app uses. Nothing here waits for a render. */
-export function Timeline({ url, plan, placed, media, words, total, selected, selection, changed, time, playing, disabled, run, onSelect, onPick, onSeek }: {
+export function Timeline({ url, plan, placed, media, words, total, selected, selection, changed, time, playing, disabled, run, dropType, onDropFile, onSelect, onPick, onSeek }: {
   url: string; plan: EditPlan; placed: Placed[]; media: File[]; /** when words begin and end, by file: cuts settle there */ words: Map<string, number[]>; total: number; selected: string; selection: Selection; changed: Set<string>; time: number; playing: boolean; disabled: boolean;
-  run: (...o: Operation[]) => Promise<boolean>; onSelect: (p: Placed) => void; onPick: (s: Selection) => void; onSeek: (t: number) => void;
+  run: (...o: Operation[]) => Promise<boolean>; /** a file dragged from the library, and the moment it is let go at */ dropType: string; onDropFile: (name: string, time: number) => void; onSelect: (p: Placed) => void; onPick: (s: Selection) => void; onSeek: (t: number) => void;
 }) {
   const box = useRef<HTMLDivElement>(null), [room, setRoom] = useState(800), [zoom, setZoom] = useState<number>(), [snap, setSnap] = useState(true), [drag, setDrag] = useState<Drag>(), loud = useRef({ voice: 1, music: 0.5 });
   useEffect(() => { const el = box.current; if (!el) return; const o = new ResizeObserver(() => setRoom(el.clientWidth)); o.observe(el); return () => o.disconnect(); }, []);
@@ -94,11 +94,17 @@ export function Timeline({ url, plan, placed, media, words, total, selected, sel
       const others = placed.filter(x => x !== p), to = others.filter(x => x.from + x.length / 2 < drag.at).length, edge = to <= p!.i ? placed[to].from : placed[to].from + placed[to].length;
       return { mark: edge, moves: by * pps, ...(to !== p!.i ? { op: { op: "move", clip: id, to: to + 1 } } : {}) };
     }
-    if (kind === "layer" || kind === "stay") {
-      const e = plan.elements!.find(x => x.id === id)!, w = shows(placed, e)!, marks = [time, ...placed.map(x => x.from), total];
-      if (kind === "stay") { const seconds = r3(clamp(near(w.to + by, marks) - w.from, 0.2, 600)); return { element: { ...e, seconds }, op: { op: "layer_edit", layer: id, seconds } }; }
-      const t = clamp(near(w.from + by, marks), 0, total - 0.1), host = placed.findLast(x => x.from <= t + 1e-6)!, at = r3(clamp(sourceAt(host, t), host.c.start, host.c.end - 0.05));
-      return { element: { ...e, clip: host.c.id, at }, op: { op: "layer_edit", layer: id, clip: host.c.id, at } };
+    if (kind === "layer" || kind === "stay" || kind === "enter") {
+      const e = plan.elements!.find(x => x.id === id)!, w = shows(placed, e)!, marks = [time, ...placed.map(x => x.from), total], plays = e.kind === "video" || e.kind === "sound", rest = plays ? (file(e.asset)?.probe.duration ?? 600) - (e.from ?? 0) : 600;
+      const moment = (t: number) => { const host = placed.findLast(x => x.from <= t + 1e-6)!; return { clip: host.c.id, at: r3(clamp(sourceAt(host, t), host.c.start, host.c.end - 0.05)) }; };
+      if (kind === "stay") { const seconds = r3(clamp(near(w.to + by, marks) - w.from, 0.2, rest)); return { element: { ...e, seconds }, op: { op: "layer_edit", layer: id, seconds } }; }
+      if (kind === "enter") {
+        // What is left stays at its moment; a video or sound begins later in its file.
+        const t = clamp(near(w.from + by, marks), Math.max(0, plays ? w.from - (e.from ?? 0) : 0), w.to - 0.2), set = { ...moment(t), seconds: r3(w.to - t), ...(plays ? { from: r3(Math.max(0, (e.from ?? 0) + t - w.from)) } : {}) };
+        return { element: { ...e, ...set }, op: { op: "layer_edit", layer: id, ...set } };
+      }
+      const set = moment(clamp(near(w.from + by, marks), 0, total - 0.1));
+      return { element: { ...e, ...set }, op: { op: "layer_edit", layer: id, ...set } };
     }
     const c = p!.c, v = c.speed ?? 1;
     if (kind === "from" || kind === "to") {
@@ -113,7 +119,7 @@ export function Timeline({ url, plan, placed, media, words, total, selected, sel
 
   before.current = wanted;
 
-  const canvasX = (e: React.PointerEvent) => (e.clientX - box.current!.getBoundingClientRect().left + box.current!.scrollLeft - HEAD) / pps;
+  const canvasX = (e: { clientX: number }) => (e.clientX - box.current!.getBoundingClientRect().left + box.current!.scrollLeft - HEAD) / pps;
   /** The same four handlers make anything draggable. A press that does not move stays a click. */
   const grab = (kind: Kind, id: string, n = 0, can = true) => can ? {
     onPointerDown: (e: React.PointerEvent<HTMLElement>) => { if (e.button || drag?.sent) return; e.stopPropagation(); e.currentTarget.setPointerCapture(e.pointerId); setDrag({ kind, id, n, x: e.clientX, dx: 0, at: canvasX(e), on: false, version: plan.version }); },
@@ -171,16 +177,18 @@ export function Timeline({ url, plan, placed, media, words, total, selected, sel
   const layers = (list: Element[]) => {
     const rows: number[] = [], all = list.flatMap(e => { const el = wanted.element?.id === e.id ? wanted.element : e, w = shows(placed, el); if (!w) return []; let row = rows.findIndex(end => end <= w.from + 0.001); if (row < 0) row = rows.length; rows[row] = w.to; return [{ e: el, w, row }]; });
     return { height: Math.max(1, rows.length) * 26 + 2, items: all.map(({ e, w, row }) => {
-      const name = e.text ?? file(e.asset)?.name ?? "Picture", picked = selection.kind === "layer" && selection.id === e.id, can = !shut(e.id);
+      const f = file(e.asset), name = e.text ?? f?.name ?? "Picture", wide = Math.max(8, x(Math.min(length, w.to) - w.from)), picked = selection.kind === "layer" && selection.id === e.id, can = !shut(e.id);
       return (
-        <div key={e.id} data-layer-bar={e.id} className={`absolute h-6 overflow-hidden rounded ${e.kind === "text" ? "bg-[#1d4f6e]" : "bg-[#2f5d4a]"} ${picked ? "outline outline-2 outline-accent" : ""} ${e.hidden ? "opacity-40" : ""}`} style={{ left: x(w.from), width: Math.max(8, x(Math.min(length, w.to) - w.from)), top: row * 26 + 2 }}>
-          <button type="button" title={name} className={`h-full w-full touch-none truncate px-2 text-left text-xs ${can ? "cursor-grab" : ""}`} {...grab("layer", e.id, 0, can)} onClick={press(() => onPick({ kind: "layer", id: e.id }))}>{name}</button>
+        <div key={e.id} data-layer-bar={e.id} className={`absolute h-6 overflow-hidden rounded ${{ text: "bg-[#1d4f6e]", image: "bg-[#2f5d4a]", video: "bg-[#2f5d4a]", sound: "bg-[#4a3a75]" }[e.kind]} ${picked ? "outline outline-2 outline-accent" : ""} ${e.hidden ? "opacity-40" : ""}`} style={{ left: x(w.from), width: wide, top: row * 26 + 2 }}>
+          {f && (e.kind === "video" || e.kind === "sound") && <Art url={url} file={f} kind={e.kind === "video" ? "strip" : "wave"} start={e.from ?? 0} end={(e.from ?? 0) + (wide / pps)} width={wide} height={24} gain={e.volume ?? 1} />}
+          <button type="button" title={name} className={`relative h-full w-full touch-none truncate [text-shadow:0_1px_2px_#000] px-2 text-left text-xs ${can ? "cursor-grab" : ""}`} {...grab("layer", e.id, 0, can)} onClick={press(() => onPick({ kind: "layer", id: e.id }))}>{name}</button>
+          {can && <span aria-hidden data-grip={`${e.id}-start`} className={`${grip} left-0`} {...grab("enter", e.id)} />}
           {can && <span aria-hidden data-grip={`${e.id}-end`} className={`${grip} right-0`} {...grab("stay", e.id)} />}
         </div>
       );
     }) };
   };
-  const texts = layers((plan.elements ?? []).filter(e => e.kind === "text")), images = layers((plan.elements ?? []).filter(e => e.kind === "image")), cutaways = placed.filter(p => p.c.broll), m = plan.audio.music, sound = file(m?.mediaId), voice = plan.audio.volume ?? 1;
+  const texts = layers((plan.elements ?? []).filter(e => e.kind === "text")), images = layers((plan.elements ?? []).filter(e => e.kind === "image" || e.kind === "video")), sounds = layers((plan.elements ?? []).filter(e => e.kind === "sound")), cutaways = placed.filter(p => p.c.broll), m = plan.audio.music, sound = file(m?.mediaId), voice = plan.audio.volume ?? 1;
   const setMusic = (volume: number): Operation => ({ op: "music", file: sound!.name, volume, ...(m!.from ? { from: m!.from } : {}), fade_in: m!.fadeIn ?? 0, fade_out: m!.fadeOut ?? 0, under: m!.under });
 
   return (
@@ -194,7 +202,8 @@ export function Timeline({ url, plan, placed, media, words, total, selected, sel
         <button type="button" className="tool" aria-label="Show more of the timeline" disabled={pps <= fit} onClick={() => setScale(pps / 1.5)}><ZoomOut size={14} /></button>
         <button type="button" className="tool" disabled={pps <= fit} onClick={() => setZoom(undefined)}><Maximize2 size={14} aria-hidden /> Fit</button>
       </div>
-      <div ref={box} className="min-h-0 flex-1 overflow-auto" tabIndex={0} role="group" aria-label="Timeline lanes" data-scale={pps.toFixed(2)}>
+      <div ref={box} className="min-h-0 flex-1 overflow-auto" tabIndex={0} role="group" aria-label="Timeline lanes" data-scale={pps.toFixed(2)}
+        onDragOver={e => { if (!disabled && e.dataTransfer.types.includes(dropType)) e.preventDefault(); }} onDrop={e => { const name = e.dataTransfer.getData(dropType); if (!name) return; e.preventDefault(); onDropFile(name, clamp(near(canvasX(e), [time, ...placed.map(p => p.from)]), 0, total - 0.1)); }}>
         <div className="relative" style={{ width: HEAD + x(length) + 20, minWidth: "100%" }}>
           <div className="sticky top-0 z-30 flex h-6 bg-panel">
             <span className="sticky left-0 z-10 shrink-0 border-r border-line bg-panel" style={{ width: HEAD }} />
@@ -239,6 +248,7 @@ export function Timeline({ url, plan, placed, media, words, total, selected, sel
               {can && <><span aria-hidden data-grip={`${p.c.id}-line${n + 1}-start`} className={`${grip} left-0 w-1.5`} {...grab("from", p.c.id, n)} /><span aria-hidden data-grip={`${p.c.id}-line${n + 1}-end`} className={`${grip} right-0 w-1.5`} {...grab("to", p.c.id, n)} /></>}
             </span>;
           })), 28, { lock: "captions", off: !plan.captions.enabled, toggle: () => void run({ op: "captions", enabled: !plan.captions.enabled }) })}
+          {sounds.items.length > 0 && lane("Sounds", sounds.items, sounds.height)}
           {m && sound && lane("Sound", <button type="button" aria-label={`Background sound ${sound.name}`} title={sound.name} onClick={() => onPick({ kind: "music" })} className="absolute inset-y-0.5 left-0 overflow-hidden rounded-sm bg-[#4a3a75]" style={{ width: x(total) }}><Art url={url} file={sound} kind="wave" start={m.from ?? 0} end={(m.from ?? 0) + total} width={x(total)} height={30} gain={m.volume} loop /></button>, 34,
             { lock: "music", sound: true, off: m.volume === 0, toggle: () => { if (m.volume) loud.current.music = m.volume; void run(setMusic(m.volume ? 0 : loud.current.music)); } })}
           <span aria-hidden data-testid="playhead" className="pointer-events-none absolute inset-y-0 z-10 w-px bg-white" style={{ left: HEAD + x(time) }}><span className="sticky top-1 block h-3 w-3 -translate-x-1/2 rounded-sm bg-white" /></span>

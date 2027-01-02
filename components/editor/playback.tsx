@@ -1,8 +1,8 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { drawn, PANEL } from "@/lib/edit/scene-markup";
-import { heldAt, type Placed } from "@/lib/edit/timeline";
-import type { EditPlan } from "@/lib/edit/types";
+import { heard, heldAt, moveAt, shows, type Placed } from "@/lib/edit/timeline";
+import type { EditMedia, EditPlan, Element } from "@/lib/edit/types";
 
 /** Whether the small copies of these files are there yet. Asks for them, and keeps asking while they are made. */
 export function useProxies(url: string, ids: string[], wanted: boolean) {
@@ -24,12 +24,15 @@ export function useProxies(url: string, ids: string[], wanted: boolean) {
   return state;
 }
 
+/** Videos and sounds on tracks of their own. */
+export const playedLayers = (plan: EditPlan): Element[] => (plan.elements ?? []).filter(e => !e.hidden && (e.kind === "video" || (e.kind === "sound" && heard(e) > 0)));
+
 /** Plays the timeline as it stands, without rendering: the same cuts, speed, crop, zoom and volume. Two players take
  *  turns, so the next clip is already waiting at its first frame when the last one ends. */
-export function Playback({ url, plan, placed, from, onTime, onEnd }: { url: string; plan: EditPlan; placed: Placed[]; from: number; onTime: (t: number, draw: boolean) => void; onEnd: (t: number) => void }) {
+export function Playback({ url, plan, media, placed, from, onTime, onEnd }: { url: string; plan: EditPlan; media: Omit<EditMedia, "file">[]; placed: Placed[]; from: number; onTime: (t: number, draw: boolean) => void; onEnd: (t: number) => void }) {
   const a = useRef<HTMLVideoElement>(null), b = useRef<HTMLVideoElement>(null), bed = useRef<HTMLAudioElement>(null), call = useRef({ onTime, onEnd });
   call.current = { onTime, onEnd };
-  const begin = useRef(from), music = plan.audio.music;
+  const begin = useRef(from), tracks = useRef<Record<string, HTMLMediaElement | null>>({}), free = playedLayers(plan), music = plan.audio.music;
   useEffect(() => {
     const src = (m: string) => `${url}/proxy?media=${encodeURIComponent(m)}`, total = placed.at(-1)!.from + placed.at(-1)!.length, sound = bed.current;
     let front = a.current!, back = b.current!, raf = 0, on = true, n = Math.max(0, placed.findLastIndex(p => p.from <= begin.current + 1e-6)), t = begin.current, last = performance.now(), told = 0;
@@ -46,6 +49,20 @@ export function Playback({ url, plan, placed, from, onTime, onEnd }: { url: stri
       s.transformOrigin = `${k.x * 100}% ${k.y * 100}%`; s.transform = k.scale === 1 ? "" : `scale(${k.scale})`;
       v.volume = Math.min(1, (c.volume ?? 1) * (plan.audio.volume ?? 1));
     };
+    const spans = free.map(e => ({ e, t: shows(placed, e)! })).filter(x => x.t);
+    /** Layers follow the clock of the main video. One that has drifted is put right; one that comes soon waits at its start. */
+    const players = tracks.current;
+    const layers = (now: number) => { for (const { e, t: w } of spans) {
+      const el = players[e.id];
+      if (!el) continue;
+      const on = now >= w.from && now < Math.min(w.to, total), at = (e.from ?? 0) + Math.max(0, now - w.from), box = el.parentElement;
+      if (e.kind === "video" && box) { box.style.visibility = on ? "visible" : "hidden"; const p = moveAt(e, Math.max(0, now - w.from)); box.style.left = `${p.x * 100}%`; box.style.top = `${p.y * 100}%`; box.style.transform = `translate(-50%,-50%) rotate(${e.rotation ?? 0}deg) scale(${p.scale})`; }
+      if (!on) { if (!el.paused) el.pause(); if (now < w.from && Math.abs(el.currentTime - at) > 0.05 && !el.seeking) el.currentTime = at; continue; }
+      const level = Math.min(1, heard(e) * 10 ** (-(e.duck ?? 0) / 20)), into = e.fadeIn ? (now - w.from) / e.fadeIn : 1, outof = e.fadeOut ? (w.to - now) / e.fadeOut : 1;
+      el.volume = level * Math.max(0, Math.min(1, into, outof));
+      if (Math.abs(el.currentTime - at) > 0.12 && !el.seeking) el.currentTime = at;
+      if (el.paused) void el.play().catch(() => {});
+    } };
     const ahead = () => { const q = placed[n + 1]; if (q) { back.pause(); load(back, q, q.c.start); show(back, q, q.c.start); } };
     const enter = (p: Placed, source: number) => { load(front, p, source); show(front, p, source); front.parentElement!.style.visibility = "visible"; back.parentElement!.style.visibility = "hidden"; void front.play().catch(() => on && call.current.onEnd(t)); ahead(); };
     const tick = () => {
@@ -64,6 +81,7 @@ export function Playback({ url, plan, placed, from, onTime, onEnd }: { url: stri
         if (q.c.mediaId === p.c.mediaId && Math.abs(q.c.start - p.c.end) < 0.002 && (q.c.speed ?? 1) === speed) { show(front, q, q.c.start); ahead(); }
         else { const was = front; front = back; back = was; was.pause(); enter(q, q.c.start); }
       } else show(front, p, Math.min(p.c.end - 0.01, p.c.start + (t - p.from) * speed));
+      layers(t);
       const draw = now - told > 100;
       if (draw) told = now;
       call.current.onTime(t, draw);
@@ -73,12 +91,17 @@ export function Playback({ url, plan, placed, from, onTime, onEnd }: { url: stri
     enter(p, Math.min(p.c.end - 0.02, p.c.start + (t - p.from) * (p.c.speed ?? 1)));
     if (sound && music) { sound.volume = Math.min(1, music.volume * 10 ** (-music.under / 20)); sound.currentTime = (music.from ?? 0) + t; void sound.play().catch(() => {}); }
     raf = requestAnimationFrame(tick);
-    return () => { on = false; cancelAnimationFrame(raf); front.pause(); back.pause(); sound?.pause(); };
+    return () => { on = false; cancelAnimationFrame(raf); front.pause(); back.pause(); sound?.pause(); for (const el of Object.values(players)) el?.pause(); };
     // Started once: changing the timeline ends playing.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   return <>
     {[a, b].map((r, i) => <div key={i} className="absolute inset-x-0 bottom-0 overflow-hidden bg-black"><video ref={r} data-player={i} preload="auto" playsInline className="h-full w-full" /></div>)}
+    {free.map(e => {
+      const w = e.crop ?? { x: 0, y: 0, w: 1, h: 1 }, p = media.find(m => m.id === e.asset)?.probe ?? { width: 16, height: 9 }, keep = (el: HTMLMediaElement | null) => { tracks.current[e.id] = el; };
+      if (e.kind === "sound") return <audio key={e.id} ref={keep} data-layer-player={e.id} preload="auto" src={`${url}/media/${e.asset}`} />;
+      return <div key={e.id} className="absolute overflow-hidden" style={{ width: `${e.width * 100}%`, aspectRatio: `${w.w * p.width}/${w.h * p.height}`, opacity: e.opacity ?? 1, visibility: "hidden" }}><video ref={keep} data-layer-player={e.id} muted={!heard(e)} preload="auto" playsInline src={`${url}/proxy?media=${encodeURIComponent(e.asset!)}`} className="absolute max-w-none" style={{ width: `${100 / w.w}%`, height: `${100 / w.h}%`, left: `${(-100 * w.x) / w.w}%`, top: `${(-100 * w.y) / w.h}%` }} /></div>;
+    })}
     {music && <audio ref={bed} loop preload="auto" src={`${url}/media/${music.mediaId}`} />}
   </>;
 }

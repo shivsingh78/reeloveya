@@ -36,6 +36,7 @@ const asData = (url: string) => {
     c.getContext("2d")!.drawImage(bitmap, 0, 0, c.width, c.height);
     return blob.type === "image/png" ? c.toDataURL("image/png") : c.toDataURL("image/jpeg", 0.88);
   })().catch(() => { pictures.delete(url); return ""; }));
+  if (pictures.size > 120) pictures.delete(pictures.keys().next().value!); // stills of moments add up
   return pictures.get(url)!;
 };
 
@@ -55,10 +56,22 @@ export function Canvas({ url, plan, saved, media, at, selection, onSelect, stage
   const overlays = useMemo(() => overlaysFor(place(plan.clips), plan.elements)[at.p.i] ?? [], [plan, at.p.i]);
   const wanted = useMemo(() => [...new Set([...(clip.scene?.assets ?? []), ...overlays.flatMap(o => o.element.asset ?? [])])].filter(id => media.some(m => m.id === id && !m.probe.duration)), [clip, overlays, media]);
   useEffect(() => { let on = true; void Promise.all(wanted.map(async id => [id, await asData(`${url}/media/${id}`)] as const)).then(x => on && setImages(i => x.some(([id, d]) => i[id] !== d) ? { ...i, ...Object.fromEntries(x) } : i)); return () => { on = false; }; }, [wanted, url]);
+  // A video layer stands still at this moment of its own file. The last still stays until the next one is there.
+  const scenes = useMemo(() => overlays.filter(o => o.element.kind === "video" && local >= o.from - 0.001 && local < o.to).map(o => ({ id: o.element.id, asset: o.element.asset!, t: ((o.element.from ?? 0) + Math.max(0, local - o.from)).toFixed(2) })), [overlays, local]), seen = scenes.map(s => `${s.id}|${s.asset}|${s.t}`).join();
+  const [moments, setMoments] = useState<Record<string, { src: string; of: string }>>({});
+  useEffect(() => {
+    if (playing || !seen) return;
+    let on = true;
+    const t = setTimeout(() => { void Promise.all(seen.split(",").map(async k => { const [id, asset, time] = k.split("|"); return [id, { src: await asData(`${url}/media/${asset}/glimpse?of=still&t=${time}`), of: k }] as const; })).then(x => on && setMoments(m => ({ ...m, ...Object.fromEntries(x) }))); }, 80);
+    return () => { on = false; clearTimeout(t); };
+  }, [seen, playing, url]);
+  const settled = playing || scenes.every(s => moments[s.id]?.of === `${s.id}|${s.asset}|${s.t}`);
   const page = useMemo(() => {
     const pics: Record<string, Picture> = Object.fromEntries(wanted.filter(id => images[id]).map(id => { const m = media.find(x => x.id === id)!; return [id, { src: images[id], width: m.probe.width, height: m.probe.height }]; }));
+    // While it plays, the player shows the video itself beneath this page.
+    if (!playing) for (const o of overlays) { const e = o.element, m = e.kind === "video" && moments[e.id]?.of.split("|")[1] === e.asset && media.find(x => x.id === e.asset); if (m && moments[e.id].src) pics[e.id] = { src: moments[e.id].src, width: m.probe.width, height: m.probe.height }; }
     return sceneHtml([{ clip, plan, assets: (clip.scene?.assets ?? []).flatMap(id => images[id] || []), overlays, pictures: pics }], size).parts;
-  }, [clip, plan, overlays, images, wanted, media, size]);
+  }, [clip, plan, overlays, images, wanted, media, size, moments, playing]);
 
   useEffect(() => { let on = true; loadKit().then(k => on && setDoc(shell(k, page.fonts)), e => on && setFailed(e.message)); return () => { on = false; }; }, [page.fonts]);
   useEffect(() => {
@@ -149,7 +162,7 @@ export function Canvas({ url, plan, saved, media, at, selection, onSelect, stage
 
   return (
     <div className="stage-box flex items-center justify-center">
-      <div ref={box} data-testid="canvas" data-ready={ready && (!wantedStill || still === wantedStill)} role="group" aria-label="Canvas" className="relative shrink-0 overflow-hidden bg-black" style={{ aspectRatio: `${size.width}/${size.height}`, width: `min(100cqw, calc(100cqh * ${size.width} / ${size.height}))` }}>
+      <div ref={box} data-testid="canvas" data-ready={ready && settled && (!wantedStill || still === wantedStill)} role="group" aria-label="Canvas" className="relative shrink-0 overflow-hidden bg-black" style={{ aspectRatio: `${size.width}/${size.height}`, width: `min(100cqw, calc(100cqh * ${size.width} / ${size.height}))` }}>
         {still && <img src={still} alt="" className="absolute inset-0 h-full w-full" />}
         {video}
         {doc && <iframe ref={frame} title="Captions and graphics" aria-hidden tabIndex={-1} sandbox="allow-scripts" srcDoc={doc} className="pointer-events-none absolute left-0 top-0 border-0" style={{ width: size.width, height: size.height, transform: `scale(${fit})`, transformOrigin: "0 0", colorScheme: "light", background: "transparent" }} />}
@@ -161,7 +174,7 @@ export function Canvas({ url, plan, saved, media, at, selection, onSelect, stage
         {middle.y && <div aria-hidden className="pointer-events-none absolute inset-x-0 top-1/2 z-10 h-px bg-accent" />}
         {!playing && boxes.map(b => (
           <div key={`${b.layer}-${b.line ?? ""}`} className="absolute" style={{ left: b.x * fit, top: b.y * fit, width: b.w * fit, height: b.h * fit }}>
-            <button type="button" data-box={b.layer} aria-pressed={isPicked(b)} aria-label={`${element(b)?.text ?? NAMES[b.layer] ?? "Picture"}${movable(b) ? ". Arrow keys move it, plus and minus resize it" : locked(b) ? ", locked" : ""}`}
+            <button type="button" data-box={b.layer} aria-pressed={isPicked(b)} aria-label={`${element(b)?.text ?? NAMES[b.layer] ?? (element(b)?.kind === "video" ? "Video layer" : "Picture")}${movable(b) ? ". Arrow keys move it, plus and minus resize it" : locked(b) ? ", locked" : ""}`}
               className={`absolute inset-0 touch-none rounded-sm border-2 ${isPicked(b) ? "border-accent" : "border-transparent hover:border-white/50"} ${movable(b) ? "cursor-move" : "cursor-pointer"}`}
               onPointerDown={press(b, "move")} onPointerMove={move} onPointerUp={drop} onPointerCancel={drop} onKeyDown={nudge(b)} />
             {isPicked(b) && movable(b) && <span aria-hidden data-handle={b.layer} className="absolute -bottom-2 -right-2 h-4 w-4 cursor-nwse-resize touch-none rounded-full border-2 border-accent bg-white" onPointerDown={press(b, "size")} onPointerMove={move} onPointerUp={drop} onPointerCancel={drop} />}

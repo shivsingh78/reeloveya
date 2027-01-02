@@ -41,9 +41,21 @@ export function shows(placed: Placed[], e: Element): { from: number; to: number 
   return { from, to: from + e.seconds };
 }
 export const overlaysFor = (placed: Placed[], elements: Element[] = []): Overlay[][] => {
-  const all = elements.filter(e => !e.hidden).map(element => ({ element, t: shows(placed, element) }));
+  const all = elements.filter(e => !e.hidden && e.kind !== "sound").map(element => ({ element, t: shows(placed, element) }));
   return placed.map(p => all.flatMap(({ element, t }) => t && t.from < p.from + p.length - 0.001 && t.to > p.from + 0.001 ? [{ element, from: round(t.from - p.from), to: round(t.to - p.from) }] : []));
 };
+
+/** Where a layer is, and how large, so many seconds after it appeared. */
+export function moveAt(e: Pick<Element, "x" | "y" | "moves">, t: number): { x: number; y: number; scale: number } {
+  const path = e.moves ?? [], first = path[0];
+  if (!first) return { x: e.x, y: e.y, scale: 1 };
+  const all = first.at > 0 ? [{ at: 0, x: e.x, y: e.y, scale: 1 }, ...path] : path, i = all.findLastIndex(q => q.at <= t), a = all[Math.max(0, i)], b = all[i + 1];
+  if (i < 0 || !b) return { x: a.x, y: a.y, scale: a.scale };
+  const u = (t - a.at) / (b.at - a.at), mid = (k: "x" | "y" | "scale") => a[k] + (b[k] - a[k]) * u;
+  return { x: mid("x"), y: mid("y"), scale: mid("scale") };
+}
+/** How loud a video or sound layer is; 0 when it is not heard at all. */
+export const heard = (e: Element) => e.hidden || (e.kind !== "sound" && e.kind !== "video") ? 0 : e.volume ?? (e.kind === "sound" ? 1 : 0);
 
 const between = (points: [number, number][], t: number) => {
   const i = points.findLastIndex(p => p[0] <= t), a = points[Math.max(0, i)], b = points[i + 1];

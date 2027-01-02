@@ -4,7 +4,7 @@ import { closeSync, openSync, readFileSync, readSync, statSync, writeFileSync } 
 import path from "node:path";
 import { ffmpegPath, run } from "../render/probe.ts";
 import { AUDIO_GUARD, INPUT_GUARD } from "./media.ts";
-import { FPS, frameCount, place } from "./timeline.ts";
+import { FPS, frameCount, heard, place } from "./timeline.ts";
 import type { Clip, PlanBody } from "./types.ts";
 
 export const RATE = 48_000;
@@ -102,17 +102,23 @@ export async function soundtrack(clips: Clip[], source: (mediaId: string) => { f
 const STEP = RATE / 100;
 const db = (n: number) => 10 ** (n / 20);
 
+const rms = (x: Float32Array) => Float32Array.from({ length: Math.ceil(x.length / 2 / STEP) }, (_, i) => { let e = 0, n = 0; for (let k = i * STEP * 2; k < Math.min(x.length, (i + 1) * STEP * 2); k++, n++) e += x[k] * x[k]; return Math.sqrt(e / Math.max(1, n)); });
+const mean = (list: number[]) => Math.sqrt(list.reduce((n, v) => n + v * v, 0) / Math.max(1, list.length));
+/** What counts as speech in a voice track, and how loud that speech is. */
+export function listen(voice: Float32Array): { least: number; level: number } {
+  const v = rms(voice), loud = Float32Array.from(v).sort()[Math.floor(v.length * 0.95)] ?? 0, least = Math.max(db(-50), loud * db(-22)), spoken = Array.from(v).filter(x => x > least);
+  return { least, level: spoken.length > 20 ? mean(spoken) : db(-16) };
+}
+
 /** How loud the background sound may be at each step: as asked between sentences, and at least `under` dB below the
  *  voice from just before it speaks. Measured from the sound itself, so it also holds where the transcript is wrong. */
-export function duck(voice: Float32Array, music: Float32Array, volume: number, under: number): { gain: Float32Array; speech: Uint8Array; level: number } {
+export function duck(voice: Float32Array, music: Float32Array, volume: number, under: number | undefined, whole = listen(voice)): { gain: Float32Array; speech: Uint8Array; level: number } {
   const steps = Math.ceil(voice.length / 2 / STEP);
-  const rms = (x: Float32Array) => Float32Array.from({ length: steps }, (_, i) => { let e = 0, n = 0; for (let k = i * STEP * 2; k < Math.min(x.length, (i + 1) * STEP * 2); k++, n++) e += x[k] * x[k]; return Math.sqrt(e / Math.max(1, n)); });
-  const mean = (list: number[]) => Math.sqrt(list.reduce((n, v) => n + v * v, 0) / Math.max(1, list.length));
-  const v = rms(voice), m = rms(music), loud = Float32Array.from(v).sort()[Math.floor(steps * 0.95)] ?? 0, least = Math.max(db(-50), loud * db(-22));
-  const speaks = (i: number) => v[i] > least, spoken = Array.from(v).filter(x => x > least), level = spoken.length > 20 ? mean(spoken) : db(-16);
+  const v = rms(voice), m = rms(music), { least, level } = whole, speaks = (i: number) => v[i] > least;
   const speech = new Uint8Array(steps);
   for (let i = 0, last = -1000; i < steps; i++) { if (speaks(i)) { if (i - last < 50) speech.fill(1, last, i); last = i; speech[i] = 1; } }
   const own = mean(Array.from(m).filter(x => x > db(-60))) || 1, asked = (level / own) * volume, gain = new Float32Array(steps).fill(asked);
+  if (under === undefined) return { gain, speech, level };
   for (let i = 0; i < steps; i++) if (speech[i]) {
     let peak = 0;
     for (let k = Math.max(0, i - 20); k <= Math.min(steps - 1, i + 20); k++) peak = Math.max(peak, m[k]);
@@ -124,10 +130,13 @@ export function duck(voice: Float32Array, music: Float32Array, volume: number, u
   return { gain, speech, level };
 }
 
-export const needsMix = (p: Pick<PlanBody, "audio" | "clips">) => !!(p.audio.music || p.audio.fadeIn || p.audio.fadeOut || (p.audio.volume ?? 1) !== 1 || p.clips.some(c => (c.volume ?? 1) !== 1));
+export const needsMix = (p: Pick<PlanBody, "audio" | "clips" | "elements">) => !!(p.audio.music || p.elements?.some(e => heard(e) > 0) || p.audio.fadeIn || p.audio.fadeOut || (p.audio.volume ?? 1) !== 1 || p.clips.some(c => (c.volume ?? 1) !== 1));
 
-/** Volumes, fades and background sound, added to the finished voice. Returns the ffmpeg input for the result. */
-export async function mixed(voice: string[], plan: Pick<PlanBody, "audio" | "clips">, music: string | undefined, work: string): Promise<string[]> {
+/** A sound placed in time: from when, for how long, and from where in its file. */
+export interface Laid { file: string; guard: string[]; at: number; seconds: number; from: number; volume: number; fadeIn?: number; fadeOut?: number; duck?: number }
+
+/** Volumes, fades, background sound and placed sounds, added to the finished voice. Returns the ffmpeg input for the result. */
+export async function mixed(voice: string[], plan: Pick<PlanBody, "audio" | "clips">, music: string | undefined, work: string, layers: Laid[] = []): Promise<string[]> {
   const ffmpeg = (args: string[]) => run(ffmpegPath(), ["-v", "error", "-y", ...args], { timeout: 600_000 });
   const floats = ["-f", "f32le", "-ar", String(RATE), "-ac", "2"], load = (f: string) => { const b = readFileSync(f); return new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length - (b.length % 8))); };
   const a = path.join(work, "mix-voice.raw"), m = path.join(work, "mix-music.raw"), o = path.join(work, "mix.raw");
@@ -138,6 +147,18 @@ export async function mixed(voice: string[], plan: Pick<PlanBody, "audio" | "cli
     while (n + 1 < turns.length && i >= turns[n + 1].at) n++;
     now += Math.max(-1 / ramp, Math.min(1 / ramp, turns[n].volume - now));
     out[i * 2] *= now; out[i * 2 + 1] *= now;
+  }
+  // Everything is measured against the voice alone, so one sound never makes another one quieter.
+  const whole = layers.length ? listen(out) : undefined, extra: { first: number; data: Float32Array }[] = [];
+  for (const [i, l] of layers.entries()) {
+    const first = Math.round(l.at * RATE), count = Math.min(total - first, Math.round(l.seconds * RATE)), file = path.join(work, `mix-layer${i}.raw`);
+    if (count <= 0) continue;
+    // Decoded from the beginning, so it starts at exactly the sample asked for.
+    await ffmpeg([...l.guard, "-t", (l.from + l.seconds + 0.5).toFixed(3), "-i", l.file, "-vn", "-map", "0:a:0", "-af", `aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo,atrim=start=${l.from.toFixed(6)}:duration=${l.seconds.toFixed(6)},asetpts=PTS-STARTPTS`, ...floats, file]);
+    const data = new Float32Array(count * 2); data.set(load(file).subarray(0, count * 2));
+    const { gain } = duck(out.subarray(first * 2, (first + count) * 2), data, l.volume, l.duck, whole), soft = 0.005 * RATE, into = Math.max(soft, (l.fadeIn ?? 0) * RATE), outof = Math.max(soft, (l.fadeOut ?? 0) * RATE);
+    for (let k = 0; k < count; k++) { const s = k / STEP, j = Math.floor(s), g = (gain[j] + ((gain[j + 1] ?? gain[j]) - gain[j]) * (s - j)) * Math.min(1, k / into, (count - k) / outof); data[k * 2] *= g; data[k * 2 + 1] *= g; }
+    extra.push({ first, data });
   }
   if (audio.music && music) {
     const k = audio.music, first = Math.round((k.from ?? 0) * RATE);
@@ -152,6 +173,7 @@ export async function mixed(voice: string[], plan: Pick<PlanBody, "audio" | "cli
       out[i * 2] += laid[i * 2] * g * fade; out[i * 2 + 1] += laid[i * 2 + 1] * g * fade;
     }
   }
+  for (const { first, data } of extra) for (let i = 0; i < data.length; i++) out[first * 2 + i] += data[i];
   const into = (audio.fadeIn ?? 0) * RATE, outof = (audio.fadeOut ?? 0) * RATE;
   let peak = 0;
   for (let i = 0; i < total; i++) { const f = Math.min(1, into ? i / into : 1, outof ? (total - i) / outof : 1); for (const k of [i * 2, i * 2 + 1]) { out[k] *= f; peak = Math.max(peak, Math.abs(out[k])); } }

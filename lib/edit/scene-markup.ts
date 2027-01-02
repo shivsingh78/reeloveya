@@ -1,7 +1,7 @@
 /** The pictures, captions and graphics laid over the speaker, as one HTML page. The renderer films it and the editor
  *  shows it, so both are the same by construction. Runs in a browser too: no files, no settings, nothing from Node. */
 import { esc, FONTS } from "../render/composition.ts";
-import { FPS, frameCount, type Overlay } from "./timeline.ts";
+import { FPS, frameCount, moveAt, type Overlay } from "./timeline.ts";
 import type { Clip, PlanBody, SceneSpec } from "./types.ts";
 
 /** Split layout: share of the height taken by the panel. */
@@ -42,7 +42,8 @@ export function captionTop(scene: SceneSpec | undefined, captions: PlanBody["cap
 export const CAPTION_SIZE = { medium: 58, large: 74 } as const;
 const FAMILY = { poppins: "'RV'", noto: "'RN'" } as const;
 
-export interface Picture { src: string; width: number; height: number }
+/** video: a file that holds just the part this clip shows. In the editor a video layer is a still of the moment instead. */
+export interface Picture { src: string; width: number; height: number; video?: true }
 export interface Segment { clip: Clip; plan: Pick<PlanBody, "captions" | "cta" | "brand">; assets: string[]; still?: string; out?: string; overlays?: Overlay[]; pictures?: Record<string, Picture> }
 
 /** One picture list per segment, then markup and timeline for the whole run. Times are in output seconds. */
@@ -63,20 +64,17 @@ export function sceneHtml(segments: Segment[], size: { width: number; height: nu
     // Free layers, in their order. Those marked `under` go beneath the graphics and captions.
     const free = (under: boolean) => {
       for (const o of overlays) if (!!o.element.under === under) {
-        const e = o.element, from = Math.max(0, o.from), to = Math.min(seconds, o.to), pic = e.asset ? pictures[e.asset] : undefined;
-        if (to - from < 0.01 || (e.kind === "image" && !pic)) continue;
+        const e = o.element, from = Math.max(0, o.from), to = Math.min(seconds, o.to), pic = pictures[e.id] ?? (e.asset && e.kind === "image" ? pictures[e.asset] : undefined);
+        if (to - from < 0.01 || e.kind === "sound" || (e.kind !== "text" && !pic)) continue;
         let inner = "";
-        if (e.kind === "image") {
-          const w = e.crop ?? { x: 0, y: 0, w: 1, h: 1 };
-          inner = `<div style="position:relative;overflow:hidden;width:100%;aspect-ratio:${plain(w.w * pic!.width)}/${plain(w.h * pic!.height)}"><img alt="" src="${esc(pic!.src)}" style="position:absolute;width:${plain(100 / w.w)}%;height:${plain(100 / w.h)}%;left:${plain((-100 * w.x) / w.w)}%;top:${plain((-100 * w.y) / w.h)}%"></div>`;
+        if (e.kind !== "text") {
+          const w = e.crop ?? { x: 0, y: 0, w: 1, h: 1 }, look = `style="position:absolute;width:${plain(100 / w.w)}%;height:${plain(100 / w.h)}%;left:${plain((-100 * w.x) / w.w)}%;top:${plain((-100 * w.y) / w.h)}%"`;
+          inner = `<div style="position:relative;overflow:hidden;width:100%;aspect-ratio:${plain(w.w * pic!.width)}/${plain(w.h * pic!.height)}">${pic!.video ? `<video id="v${n}" muted playsinline src="${esc(pic!.src)}" data-start="${plain(t0 + from)}" data-duration="${plain(to - from)}" data-track-index="${n + 1}" ${look}></video>` : `<img alt=""${e.kind === "video" ? ' decoding="sync"' : ""} src="${esc(pic!.src)}" ${look}>`}</div>`;
         } else inner = `<div style="text-align:${e.align ?? "center"}"><span class="words" style="font-family:${FAMILY[e.font ?? "poppins"]};font-size:${plain((e.size ?? 0.07) * Math.min(U, V))}px;color:${e.color ?? "#ffffff"};${e.background ? `background:${e.background};` : "padding:0;text-shadow:0 3px 14px #000a;"}">${esc(e.text ?? "")}</span></div>`;
         const id = block(t0 + from, t0 + to, "free", `<div style="width:${plain(e.width * U)}px;transform:translate(-50%,-50%) rotate(${plain(e.rotation ?? 0)}deg);opacity:${plain(e.opacity ?? 1)}"><div class="grow">${inner}</div></div>`, ` data-layer="${esc(e.id)}" style="left:${plain(e.x * U)}px;top:${plain(e.y * V)}px"`);
-        const path = e.moves?.length ? [{ at: -1, x: e.x, y: e.y, scale: 1 }, ...e.moves].slice(e.moves[0].at > 0 ? 0 : 1) : [];
-        if (path[0]?.at === -1) path[0] = { ...path[0], at: 0 };
         // Each leg is cut to this clip, so a layer that runs over several clips moves through them without a jump.
-        const on = (t: number) => { const i = path.findLastIndex(q => q.at <= t), a = path[Math.max(0, i)], b = path[Math.max(0, i) + 1]; if (i < 0 || !b) return a; const u = (t - a.at) / (b.at - a.at); return { at: t, x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u, scale: a.scale + (b.scale - a.scale) * u }; };
-        if (path.length) {
-          const marks = [from - o.from, ...path.map(q => q.at).filter(t => t > from - o.from && t < to - o.from), to - o.from].map(on);
+        if (e.moves?.length) {
+          const marks = [from - o.from, ...e.moves.map(q => q.at).filter(t => t > from - o.from && t < to - o.from), to - o.from].map(t => ({ at: t, ...moveAt(e, t) }));
           marks.slice(1).forEach((q, i) => {
             const a = marks[i], when = (t0 + o.from + a.at).toFixed(3), time = Math.max(0.001, q.at - a.at).toFixed(3), first = i ? "immediateRender:false" : "immediateRender:true";
             js.push(`tl.fromTo("#${id}",{left:${plain(a.x * U)},top:${plain(a.y * V)}},{left:${plain(q.x * U)},top:${plain(q.y * V)},duration:${time},ease:"none",${first}},${when});tl.fromTo("#${id} .grow",{scale:${plain(a.scale)}},{scale:${plain(q.scale)},duration:${time},ease:"none",${first}},${when});`);

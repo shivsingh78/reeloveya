@@ -42,7 +42,7 @@ const making = new Map<string, Promise<void>>();
 export async function playable(who: Principal, projectId: string, mediaId: string): Promise<string | undefined> {
   const db = await repo.read();
   owned(db, who, projectId);
-  const m = db.editMedia.find(x => x.id === mediaId && x.projectId === projectId && x.role === "raw");
+  const m = db.editMedia.find(x => x.id === mediaId && x.projectId === projectId && (x.role === "raw" || (x.role === "broll" && x.probe.duration > 0)));
   if (!m) throw new AppError("File not found", 404);
   const dir = path.join(projectDir(projectId), "proxies"), file = path.join(dir, `${m.sha256}.mp4`);
   if (existsSync(file)) return file;
@@ -66,6 +66,26 @@ export async function playable(who: Principal, projectId: string, mediaId: strin
   return undefined;
 }
 const broken = new Map<string, string>();
+
+/** One moment of a video layer, for the editor's canvas. */
+export async function layerStill(who: Principal, projectId: string, mediaId: string, time: number): Promise<string> {
+  const db = await repo.read();
+  owned(db, who, projectId);
+  const m = db.editMedia.find(x => x.id === mediaId && x.projectId === projectId && (x.role === "broll" || x.role === "raw"));
+  if (!m?.probe.duration || !Number.isFinite(time)) throw new AppError("File not found", 404);
+  const t = Math.round(Math.max(0, Math.min(m.probe.duration - 2 / FPS, time)) * FPS) / FPS, dir = path.join(projectDir(projectId), "cache"), file = path.join(dir, `still-${m.sha256.slice(0, 40)}-${t.toFixed(2)}.jpg`);
+  if (existsSync(file)) return file;
+  const make = line.then(async () => {
+    if (existsSync(file)) return;
+    mkdirSync(dir, { recursive: true });
+    const tmp = path.join(dir, `.${newId()}.jpg`), copy = path.join(projectDir(projectId), "proxies", `${m.sha256}.mp4`);
+    await run(ffmpegPath(), ["-v", "error", "-y", "-threads", "2", "-ss", t.toFixed(3), ...INPUT_GUARD, "-i", existsSync(copy) ? copy : mediaPath(m), "-an", "-frames:v", "1", "-vf", "scale='min(iw,960)':-2", "-q:v", "3", tmp], { timeout: 60_000 });
+    renameSync(tmp, file);
+  });
+  line = make.catch(() => {});
+  await make;
+  return file;
+}
 
 /** What the timeline draws of a file: "strip", one picture with small stills at even distances, or "wave", how loud each
  *  moment is, one byte for each. Made once per file and only ever looked at; nothing is rendered from it. */

@@ -23,10 +23,11 @@ const PAD = 0.15;
 const time = z.number().min(0).max(86_400);
 const share = z.number().min(0).max(1), hex = z.string().regex(/^#[0-9a-fA-F]{6}$/), font = z.enum(["poppins", "noto"]), align = z.enum(["left", "center", "right"]);
 export const elementSchema = z.strictObject({
-  id: z.string().regex(/^e\d{1,4}$/), kind: z.enum(["text", "image"]), clip: z.string().regex(/^c\d+$/), at: time, seconds: z.number().min(0.2).max(600),
+  id: z.string().regex(/^e\d{1,4}$/), kind: z.enum(["text", "image", "video", "sound"]), clip: z.string().regex(/^c\d+$/), at: time, seconds: z.number().min(0.2).max(600),
   x: share, y: share, width: z.number().min(0.02).max(1.5), rotation: z.number().min(-180).max(180).optional(), opacity: share.optional(), under: z.literal(true).optional(), hidden: z.literal(true).optional(),
   text: z.string().min(1).max(200).optional(), font: font.optional(), size: z.number().min(0.02).max(0.4).optional(), color: hex.optional(), background: hex.optional(), align: align.optional(),
   asset: z.string().min(1).optional(), crop: z.strictObject({ x: share, y: share, w: z.number().min(0.05).max(1), h: z.number().min(0.05).max(1) }).refine(c => c.x + c.w <= 1.001 && c.y + c.h <= 1.001, "the crop reaches outside the picture").optional(),
+  from: time.optional(), volume: z.number().min(0).max(2).optional(), fadeIn: z.number().min(0).max(10).optional(), fadeOut: z.number().min(0).max(10).optional(), duck: z.number().min(6).max(40).optional(),
   moves: z.array(z.strictObject({ at: z.number().min(0).max(600), x: share, y: share, scale: z.number().min(0.1).max(5) })).min(1).max(20).optional(),
 });
 export const planSchema = z.strictObject({
@@ -100,7 +101,11 @@ export function validatePlan(plan: unknown, projectId: string, media: EditMedia[
   for (const e of p.elements ?? []) {
     if (!ids.has(e.clip)) bad(`layer ${e.id} belongs to a clip that is not there`);
     if (e.kind === "text" ? !e.text : !e.asset) bad(`layer ${e.id} has nothing to show`);
-    if (e.asset && !media.some(x => x.id === e.asset && x.projectId === projectId && x.role === "broll" && !x.probe.duration)) bad(`layer ${e.id} uses a picture that is not in this project`);
+    const file = media.find(x => x.id === e.asset && x.projectId === projectId);
+    if (e.kind === "image" && (file?.role !== "broll" || file.probe.duration)) bad(`layer ${e.id} uses a picture that is not in this project`);
+    if (e.kind === "video" && (!file?.probe.duration || (file.role !== "broll" && file.role !== "raw"))) bad(`layer ${e.id} uses a video that is not in this project`);
+    if (e.kind === "sound" && file?.role !== "music") bad(`layer ${e.id} uses a sound that is not in this project`);
+    if ((e.kind === "video" || e.kind === "sound") && (e.from ?? 0) + e.seconds > file!.probe.duration + 0.05) bad(`layer ${e.id} plays past the end of "${file!.name}", which is ${file!.probe.duration.toFixed(1)} s long. Make it shorter or begin earlier in the file`);
     if (e.moves?.some((k, n) => n && k.at <= e.moves![n - 1].at)) bad(`the positions of layer ${e.id} are not in order`);
   }
   if (new Set(p.elements?.map(e => e.id)).size !== (p.elements?.length ?? 0)) bad("layer ids repeat");

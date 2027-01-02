@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { keyword, phrases, sceneFor, trackFor, type Context } from "./director.ts";
 import { AppError } from "../store.ts";
 import { calloutsFor } from "./context.ts";
-import { cropFor, cuesFor, planDuration } from "./timeline.ts";
+import { cropFor, cuesFor, planDuration, place, shows, moveAt } from "./timeline.ts";
 import { fitTarget, sentences, type Segment, type Source } from "./select.ts";
 import { FLOATING } from "./scene-markup.ts";
 import { inRoman, linesFor, LONGEST, readable, recaption, timedWords } from "./written.ts";
@@ -29,6 +29,7 @@ export type Op =
   | { op: "layerEdit"; id: string; set: { [K in keyof Omit<Element, "id" | "kind">]?: Element[K] | null | false } }
   | { op: "layerRemove"; id: string }
   | { op: "layerOrder"; id: string; to: number }
+  | { op: "layerSplit"; id: string; at: number }
   | { op: "lock"; layer: string; on: boolean }
   | { op: "volume"; value: number; clips?: string[] }
   | { op: "sound"; volume?: number; fadeIn?: number; fadeOut?: number }
@@ -54,6 +55,7 @@ export type Op =
   | { op: "transitionAt"; type: "cut" | "fade"; time: number };
 
 const round = (n: number) => Math.round(n * 1000) / 1000;
+const layerName = (e: Element) => e.kind === "text" ? `Title "${e.text}"` : { image: "Picture", video: "Video layer", sound: "Sound" }[e.kind];
 /** Which layer an operation changes. A locked layer refuses it, whoever asks. */
 const LAYER: Partial<Record<Op["op"], string>> = {
   ...Object.fromEntries(["removeClips", "trimClip", "cutRange", "cutSource", "split", "keyframes", "move", "restore", "transition", "transitionAt", "zoom", "speed", "color", "aspect", "framing", "targetDuration", "broll"].map(o => [o, "video"])),
@@ -317,9 +319,22 @@ export function applyOps(input: PlanBody, ops: Op[], sources: Source[], about = 
       pick([o.layer.clip]);
       const id = `e${Math.max(0, ...(body.elements ?? []).map(e => Number(e.id.slice(1)))) + 1}`;
       body.elements = [...(body.elements ?? []), { ...o.layer, id }];
-      changes.push(o.layer.kind === "text" ? `Title "${o.layer.text}" added` : "Picture added");
+      changes.push(`${layerName(o.layer as Element)} added`);
+    } else if (o.op === "layerSplit") {
+      const list = body.elements ?? [], e = list.find(x => x.id === o.id) ?? fail(`There is no layer ${o.id}.`), placed = place(body.clips), t = shows(placed, e);
+      if (!t || o.at < 0.2 || o.at > e.seconds - 0.2) return fail(`Layer ${e.id} can be divided between 0.2 and ${round(e.seconds - 0.2)} s after it appears.`);
+      const host = placed.findLast(p => p.from <= t.from + o.at + 1e-6)!, moves = e.moves?.filter(m => m.at > o.at).map(m => ({ ...m, at: round(m.at - o.at) }));
+      if (t.from + o.at > host.from + host.length - 0.1) fail("The video has ended by then.");
+      const rest: Element = { ...e, id: `e${Math.max(...list.map(x => Number(x.id.slice(1)))) + 1}`, clip: host.c.id, at: round(Math.min(host.c.end - 0.1, host.c.start + (t.from + o.at - host.from) * (host.c.speed ?? 1))), seconds: round(e.seconds - o.at),
+        ...(e.kind === "video" || e.kind === "sound" ? { from: round((e.from ?? 0) + o.at) } : {}), ...(e.moves ? { moves: [{ at: 0, ...moveAt(e, o.at) }, ...moves!] } : {}) };
+      delete rest.fadeIn;
+      const first: Element = { ...e, seconds: round(o.at), ...(e.moves ? { moves: e.moves.filter(m => m.at <= o.at) } : {}) };
+      delete first.fadeOut;
+      if (e.moves) { if (o.at - (first.moves!.at(-1)?.at ?? 0) > 0.001) first.moves!.push({ at: round(o.at), ...moveAt(e, o.at) }); }
+      body.elements = list.flatMap(x => x === e ? [first, rest] : [x]);
+      changes.push(`${layerName(e)} divided`);
     } else if (o.op === "layerEdit" || o.op === "layerRemove" || o.op === "layerOrder") {
-      const list = body.elements ?? [], e = list.find(x => x.id === o.id) ?? fail(`There is no layer ${o.id}.`), name = e.kind === "text" ? `Title "${e.text}"` : "Picture";
+      const list = body.elements ?? [], e = list.find(x => x.id === o.id) ?? fail(`There is no layer ${o.id}.`), name = layerName(e);
       if (o.op === "layerRemove") { body.elements = list.filter(x => x !== e); body.locks = body.locks?.filter(l => l !== o.id); changes.push(`${name} removed`); }
       else if (o.op === "layerOrder") { const rest = list.filter(x => x !== e); rest.splice(Math.max(0, Math.min(rest.length, o.to)), 0, e); body.elements = rest; changes.push(`${name} moved to layer position ${rest.indexOf(e) + 1}`); }
       else {
@@ -494,7 +509,7 @@ export function applyOps(input: PlanBody, ops: Op[], sources: Source[], about = 
     body.elements = body.elements.flatMap(e => {
       const own = body.clips.find(c => c.id === e.clip), here = own && e.at >= own.start && e.at < own.end;
       const home = here ? own : body.clips.find(c => c.mediaId === homes.get(e.clip) && e.at >= c.start && e.at < c.end) ?? own;
-      if (!home) { changes.push(`${e.kind === "text" ? `Title "${e.text}"` : "A picture"} went with the clip it belonged to`); return []; }
+      if (!home) { changes.push(`${layerName(e)} went with the clip it belonged to`); return []; }
       return [{ ...e, clip: home.id, at: round(Math.min(home.end - 0.1, Math.max(home.start, e.at))) }];
     });
     const left = new Set(body.elements.map(e => e.id));

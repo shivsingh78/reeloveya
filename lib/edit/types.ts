@@ -89,13 +89,16 @@ export interface Clip {
 export type FontName = "poppins" | "noto";
 /** Colours are #rrggbb. x is the middle and y the top of the lines, as shares of the frame; both replace `position`. */
 export interface CaptionStyle { font?: FontName; color?: string; background?: string; highlight?: string; scale?: number; align?: "left" | "center" | "right"; x?: number; y?: number }
-/** A title or picture placed by hand. Positions are shares of the frame and name its middle. */
+/** A title, picture, video or sound placed freely in time. Positions are shares of the frame and name its middle. */
 export interface Element {
-  id: string; kind: "text" | "image"; clip: string; at: number; seconds: number; // from this moment of this clip, for so long
+  id: string; kind: "text" | "image" | "video" | "sound"; clip: string; at: number; seconds: number; // from this moment of this clip, for so long
   x: number; y: number; width: number; rotation?: number; opacity?: number; under?: true; hidden?: true;
   text?: string; font?: FontName; size?: number; color?: string; background?: string; align?: "left" | "center" | "right";
   asset?: string; crop?: { x: number; y: number; w: number; h: number };
   moves?: { at: number; x: number; y: number; scale: number }[]; // seconds from its start
+  /** Videos and sounds: where in their file they begin, and how loud they are. volume 1 is as loud as the speech; without
+   *  it a video is silent. `duck` is how many dB it stays below while someone speaks. */
+  from?: number; volume?: number; fadeIn?: number; fadeOut?: number; duck?: number;
 }
 /** Background sound. volume 1 is as loud as the speech; `under` is how many dB it stays below while someone speaks. */
 export interface Music { mediaId: string; volume: number; from?: number; fadeIn?: number; fadeOut?: number; under: number }

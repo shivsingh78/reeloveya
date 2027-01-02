@@ -17,9 +17,9 @@ Roadmap to an installable Windows video editor. Branch `feat/professional-ai-stu
 ## Studio roadmap (2027-01-01)
 | Step | What | State |
 |---|---|---|
-| 1 | Workspace and timeline | Done, tested with generated footage |
-| 2 | Free video and sound tracks | Next |
-| 3 | Motion engine: keyframes with easing, masks, blur, LUT, noise reduction | Not started |
+| 1 | Workspace and timeline | Done, tested with generated footage (`3f9bd9f`) |
+| 2 | Free video and sound tracks | Done, tested with generated footage |
+| 3 | Motion engine: keyframes with easing, masks, blur, LUT, noise reduction | Next |
 | 4 | 20 or more original templates | Not started |
 | 5 | Pictures chosen by meaning, generated assets, reference styles | Not started |
 | 6 | AI Director inside the app, more MCP tools | Not started |
@@ -43,6 +43,23 @@ Roadmap to an installable Windows video editor. Branch `feat/professional-ai-stu
 Tests on this step: unit 190 of 190; browser 251 of 251 in eight existing suites, 16 of 16 provider checks, and a new suite
 `test:studio` (43 of 43) that drags with a real mouse and checks the stored timeline and the rendered file. Model requests during manual
 editing: 0. Models and speech recognition were stand-ins; rendering was real.
+
+### Step 2: free video and sound tracks
+Videos and sounds are layers now, beside text and pictures (`Element` in `lib/edit/types.ts`), so there is no database migration. They can
+start anywhere, run over cuts, begin later in their file, fade, be divided (`layer_split`), and go quieter under speech. They hang on a
+moment of the footage, so they follow their words when something before them is removed. The library, the mouse and AI apps use the same
+operations. A change of a layer's sound draws no picture again; a video layer redraws only the clips under it.
+
+| Check | Result |
+|---|---|
+| Unit | 195 of 195; five new, one a real render: all 60 frames of a layer right across a cut, its sound silent outside its second and within 1.5 dB of the voice |
+| Browser | 313 checks in ten suites, 19 of them new (`test:tracks`): canvas and finished file within 1 of 255 brightness levels at four moments; while playing typically 0.009 s apart |
+| Providers | 17 of 17, with stand-ins |
+| Old projects | Previous commit against this code: cache keys and drawing instructions identical for all 32 stored versions (copy of the database, which holds no free layers); a generated project with zoom, fade, captions, music and moving layers gives identical picture and sound |
+| Model requests during manual editing | 0 |
+| Lowest free memory, two suites at once | 939 MB |
+
+Not checked: real footage, long or 4K layers, many video layers at once, PostgreSQL since this change, and nobody has listened.
 
 ### Windows build 0.1.0 (from `625f26d`)
 - `C:\ReeloveyaBuild\release\Reeloveya-Setup-0.1.0.exe`, 384,809,936 bytes, SHA-256

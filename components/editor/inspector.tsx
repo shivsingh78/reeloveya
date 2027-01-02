@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { CAPTION_SIZE, FLOATING } from "@/lib/edit/scene-markup";
-import type { Placed } from "@/lib/edit/timeline";
+import { place, shows, type Placed } from "@/lib/edit/timeline";
 import type { EditMedia, EditPlan, Element, FontName } from "@/lib/edit/types";
 import type { Operation } from "@/lib/mcp/editor-schema";
 import type { Edits } from "./use-edits";
@@ -99,10 +99,11 @@ export function Inspector({ plan, media, at, selection, onSelect, edits, disable
   } else if (selection.kind === "layer" && plan.elements?.some(e => e.id === selection.id)) {
     const e = plan.elements.find(x => x.id === selection.id)!, off = shut(e.id), set = (o: Partial<Extract<Operation, { op: "layer_edit" }>>, hold = false) => stage({ op: "layer_edit", layer: e.id, ...o } as Operation, hold);
     const crop = e.crop ?? { x: 0, y: 0, w: 1, h: 1 }, home = plan.clips.find(c => c.id === e.clip)!;
-    const since = r3(at.time - (at.p.c.id === e.clip ? inClip(e.at) : at.time)), here = at.p.c.id === e.clip && since >= 0 && since <= e.seconds;
+    const since = r3(at.time - (shows(place(plan.clips), e)?.from ?? at.time)), here = since >= 0 && since <= e.seconds;
     const edge = (side: "l" | "t" | "r" | "b", v: number) => { let { x, y, w, h } = crop; const k = Math.max(0, Math.min(0.9, v / 100)); if (side === "l") { w = x + w - k; x = k; } if (side === "t") { h = y + h - k; y = k; } if (side === "r") w = 1 - k - x; if (side === "b") h = 1 - k - y; if (w >= 0.05 && h >= 0.05) set({ crop: x || y || w < 1 || h < 1 ? { x: r3(x), y: r3(y), w: r3(w), h: r3(h) } : null }); };
     const mark = (el: Element) => { const old = (el.moves ?? []).filter(m => Math.abs(m.at - since) > 0.05), last = old.findLast(m => m.at < since); set({ moves: [...old, { at: since, x: el.x, y: el.y, scale: last?.scale ?? 1 }].sort((a, b) => a.at - b.at) }); };
-    name = e.kind === "text" ? "Title" : "Picture";
+    name = { text: "Title", image: "Picture", video: "Video layer", sound: "Sound" }[e.kind];
+    const file = media.find(m => m.id === e.asset), plays = e.kind === "video" || e.kind === "sound", whole = file?.probe.duration ?? 600, loud = e.volume ?? (e.kind === "sound" ? 1 : 0);
     body = <>
       {lockedNote(e.id)}
       {e.kind === "text" && <Group title="Text">
@@ -111,21 +112,30 @@ export function Inspector({ plan, media, at, selection, onSelect, edits, disable
         <Range label="Letter height" value={e.size ?? 0.07} min={0.02} max={0.4} step={0.005} show={v => `${(v * 100).toFixed(1)}%`} disabled={off} set={size => set({ size })} />
         <div className="grid grid-cols-2 gap-2"><Colour label="Colour" value={e.color} standard="#ffffff" disabled={off} set={v => set({ color: v ?? "#ffffff" })} /><Colour label="Background" value={e.background} standard="#0b0b0b" clear="None" disabled={off} set={background => set({ background })} /></div>
       </Group>}
-      <Group title="Place">
+      {plays && <Group title="Sound">
+        {file?.probe.hasAudio ? <>
+          <Range label="Volume" value={loud} min={0} max={1.5} step={0.05} disabled={off} set={volume => set({ volume })} />
+          <p className="text-xs text-mute">100% is as loud as the speech.</p>
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!e.duck} disabled={off || !loud} onChange={x => set({ duck: x.target.checked ? 12 : null })} />Quieter while someone speaks</label>
+          <div className="grid grid-cols-2 gap-2"><Num label="Fade in" unit="s" value={e.fadeIn ?? 0} min={0} max={10} disabled={off} set={v => set({ fade_in: v })} /><Num label="Fade out" unit="s" value={e.fadeOut ?? 0} min={0} max={10} disabled={off} set={v => set({ fade_out: v })} /></div>
+        </> : <p className="text-xs text-mute">This file has no sound.</p>}
+      </Group>}
+      {e.kind !== "sound" && <Group title="Place">
         <div className="grid grid-cols-2 gap-2"><Num label="Across" unit="%" value={e.x * 100} min={0} max={100} step={1} disabled={off} set={v => set({ x: v / 100 })} /><Num label="Down" unit="%" value={e.y * 100} min={0} max={100} step={1} disabled={off} set={v => set({ y: v / 100 })} /></div>
         <Range label="Width" value={e.width} min={0.05} max={1.5} disabled={off} set={width => set({ width })} />
         <Range label="Rotation" value={e.rotation ?? 0} min={-180} max={180} step={1} show={v => `${v}°`} disabled={off} set={rotation => set({ rotation })} />
         <Range label="Opacity" value={e.opacity ?? 1} min={0} max={1} disabled={off} set={opacity => set({ opacity })} />
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!e.under} disabled={off} onChange={x => set({ under: x.target.checked })} />Beneath captions and graphics</label>
-      </Group>
-      {e.kind === "image" && <Group title="Crop"><div className="grid grid-cols-4 gap-2"><Num label="Left %" value={crop.x * 100} min={0} max={90} step={1} disabled={off} set={v => edge("l", v)} /><Num label="Top %" value={crop.y * 100} min={0} max={90} step={1} disabled={off} set={v => edge("t", v)} /><Num label="Right %" value={(1 - crop.x - crop.w) * 100} min={0} max={90} step={1} disabled={off} set={v => edge("r", v)} /><Num label="Bottom %" value={(1 - crop.y - crop.h) * 100} min={0} max={90} step={1} disabled={off} set={v => edge("b", v)} /></div></Group>}
+      </Group>}
+      {(e.kind === "image" || e.kind === "video") && <Group title="Crop"><div className="grid grid-cols-4 gap-2"><Num label="Left %" value={crop.x * 100} min={0} max={90} step={1} disabled={off} set={v => edge("l", v)} /><Num label="Top %" value={crop.y * 100} min={0} max={90} step={1} disabled={off} set={v => edge("t", v)} /><Num label="Right %" value={(1 - crop.x - crop.w) * 100} min={0} max={90} step={1} disabled={off} set={v => edge("r", v)} /><Num label="Bottom %" value={(1 - crop.y - crop.h) * 100} min={0} max={90} step={1} disabled={off} set={v => edge("b", v)} /></div></Group>}
       <Group title="Time">
-        <div className="grid grid-cols-2 gap-2"><Num label="Appears" unit="s of footage" value={e.at} min={home.start} max={home.end - 0.1} disabled={off} set={v => set({ at: r3(v) })} /><Num label="Stays" unit="s" value={e.seconds} min={0.2} max={600} disabled={off} set={seconds => set({ seconds })} /></div>
+        <div className="grid grid-cols-2 gap-2"><Num label="Appears" unit="s of footage" value={e.at} min={home.start} max={home.end - 0.1} disabled={off} set={v => set({ at: r3(v) })} /><Num label="Stays" unit="s" value={e.seconds} min={0.2} max={plays ? r3(whole - (e.from ?? 0)) : 600} disabled={off} set={seconds => set({ seconds })} />{plays && <Num label="Begins in its file" unit="s" value={e.from ?? 0} min={0} max={Math.max(0, r3(whole - e.seconds))} disabled={off} set={v => set({ from: r3(v) })} />}</div>
+        <button type="button" className="btn" disabled={off || since < 0.2 || since > e.seconds - 0.2} onClick={() => void run({ op: "layer_split", layer: e.id, at: since })}>Divide at the playhead</button>
       </Group>
-      <Group title="Movement">
+      {e.kind !== "sound" && <Group title="Movement">
         {e.moves?.map((m, i) => <div key={i} className="flex items-end gap-2"><Num label="At (s)" value={m.at} min={0} max={e.seconds} disabled={off} set={v => set({ moves: e.moves!.map((k, n) => n === i ? { ...k, at: v } : k).sort((a, b) => a.at - b.at) })} /><Num label="X %" value={m.x * 100} min={0} max={100} step={1} disabled={off} set={v => set({ moves: e.moves!.map((k, n) => n === i ? { ...k, x: v / 100 } : k) })} /><Num label="Y %" value={m.y * 100} min={0} max={100} step={1} disabled={off} set={v => set({ moves: e.moves!.map((k, n) => n === i ? { ...k, y: v / 100 } : k) })} /><Num label="Size" value={m.scale} min={0.1} max={5} disabled={off} set={v => set({ moves: e.moves!.map((k, n) => n === i ? { ...k, scale: v } : k) })} /><button type="button" className="btn" aria-label={`Remove position ${i + 1}`} disabled={off} onClick={() => set({ moves: e.moves!.filter((_, n) => n !== i) })}>×</button></div>)}
         <button type="button" className="btn" disabled={off || !here} onClick={() => mark(e)}>Add a position at this moment</button>
-      </Group>
+      </Group>}
       <button type="button" className="btn" disabled={off} onClick={() => run({ op: "layer_remove", layer: e.id }).then(ok => ok && onSelect({ kind: "none" }))}>Remove this layer</button>
     </>;
   } else if (selection.kind === "audio") {

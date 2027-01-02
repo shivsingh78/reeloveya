@@ -14,6 +14,10 @@ const look = {
   crop: z.strictObject({ x: share, y: share, w: z.number().min(0.05).max(1), h: z.number().min(0.05).max(1) }).nullable().optional(), under: z.boolean().optional().describe("Beneath the graphics and captions"), hidden: z.boolean().optional(),
   moves: z.array(z.strictObject({ at: z.number().min(0).max(600), x: share, y: share, scale: z.number().min(0.1).max(5) })).max(20).optional().describe("Positions over time, in seconds from when the layer appears. An empty list removes them"),
 };
+const media = {
+  from: at.optional().describe("Videos and sounds: the second of their own file at which they begin"), volume: z.number().min(0).max(2).optional().describe("Videos and sounds: 1 is as loud as the speech. A video is silent unless given one"),
+  fade_in: z.number().min(0).max(10).optional(), fade_out: z.number().min(0).max(10).optional(), duck: z.number().min(6).max(40).nullable().optional().describe("How many dB it stays below the voice while someone speaks. null: no lowering"),
+};
 const clips = z.array(clip).min(1).max(80).optional().describe("Left out: every clip");
 
 export const operation = z.discriminatedUnion("op", [
@@ -31,8 +35,9 @@ export const operation = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("caption_edit"), clip, line, text: z.string().max(90).optional(), start: at.optional(), end: at.optional() }).describe("Change one caption line, by its number in the clip from 1. An empty text removes it. Times are seconds of the footage"),
   z.strictObject({ op: z.literal("caption_add"), clip, text: z.string().min(1).max(90), start: at, end: at }),
   z.strictObject({ op: z.literal("graphic_style"), clip, hidden: z.boolean().optional(), dx: z.number().min(-1).max(1).optional(), dy: z.number().min(-1).max(1).optional(), scale: z.number().min(0.3).max(2.5).optional(), opacity: share.optional() }).describe("Hide, move or resize the graphic of a clip. dx and dy are shares of the frame from its usual place. Graphics that fill a panel can only be hidden"),
-  z.strictObject({ op: z.literal("layer_add"), kind: z.enum(["text", "image"]), clip, at: at.describe("The moment of the footage at which it appears"), text: z.string().min(1).max(200).optional(), picture: z.string().max(120).optional().describe("Name of an uploaded picture"), ...look }).describe("A free title or picture over the video. x and y are its middle, as shares of the frame"),
-  z.strictObject({ op: z.literal("layer_edit"), layer, clip: clip.optional(), at: at.optional(), text: z.string().min(1).max(200).optional(), ...look }),
+  z.strictObject({ op: z.literal("layer_add"), kind: z.enum(["text", "image", "video", "sound"]), clip, at: at.describe("The moment of the footage at which it appears"), text: z.string().min(1).max(200).optional(), picture: z.string().max(120).optional().describe("Name of the uploaded picture, video or sound"), ...look, ...media }).describe("A free title, picture, video or sound on its own track, above the edit. It may run over cuts and follows the words it was put on. x and y are its middle, as shares of the frame"),
+  z.strictObject({ op: z.literal("layer_edit"), layer, clip: clip.optional(), at: at.optional(), text: z.string().min(1).max(200).optional(), ...look, ...media }),
+  z.strictObject({ op: z.literal("layer_split"), layer, at: z.number().min(0.2).max(600) }).describe("Divides a layer in two, so many seconds after it appears"),
   z.strictObject({ op: z.literal("layer_remove"), layer }),
   z.strictObject({ op: z.literal("layer_order"), layer, to: z.number().int().min(1).max(60) }).describe("1 is at the back"),
   z.strictObject({ op: z.literal("lock"), layer: z.string().regex(/^(video|captions|graphics|brand|audio|music|e\d{1,4})$/), locked: z.boolean() }).describe("A locked layer refuses changes. Only a person can unlock one"),

@@ -97,17 +97,24 @@ function translate(o: Operation, body: PlanBody, sources: Source[], media: EditM
     case "caption_add": return [{ op: "captionAdd", clip: one(o.clip).id, text: written(o.text), start: o.start, end: o.end }];
     case "graphic_style": return [{ op: "sceneStyle", clip: one(o.clip).id, hidden: o.hidden, dx: o.dx, dy: o.dy, scale: o.scale, opacity: o.opacity }];
     case "layer_add": {
-      const c = one(o.clip), { op: _op, clip: _clip, picture, under, hidden, background, crop, moves, ...rest } = o;
+      const c = one(o.clip), { op: _op, clip: _clip, picture, under, hidden, background, crop, moves, from, volume, fade_in, fade_out, duck, ...rest } = o, plays = o.kind === "video" || o.kind === "sound";
       if (o.at < c.start || o.at >= c.end) throw new AppError(`${o.at} s is outside clip ${c.id} (${c.start} to ${c.end} s)`, 422);
-      const asset = o.kind === "image" ? assets.find(a => a.name === picture && !a.probe.duration)?.id ?? (() => { throw new AppError(`There is no uploaded picture called "${picture ?? ""}"`, 422); })() : undefined;
+      const fits = (m: EditMedia) => m.name === picture && (o.kind === "image" ? m.role === "broll" && !m.probe.duration : o.kind === "video" ? (m.role === "broll" || m.role === "raw") && m.probe.duration > 0 : m.role === "music");
+      const asset = o.kind === "text" ? undefined : media.find(fits) ?? (() => { throw new AppError(`There is no uploaded ${{ image: "picture", video: "video", sound: "sound" }[o.kind as "image"]} called "${picture ?? ""}"`, 422); })();
       if (o.kind === "text") written(o.text ?? "");
-      return [{ op: "layerAdd", layer: { ...rest, clip: c.id, seconds: o.seconds ?? 3, x: o.x ?? 0.5, y: o.y ?? 0.3, width: o.width ?? (o.kind === "text" ? 0.85 : 0.5), ...(asset ? { asset } : {}), ...(under ? { under: true } : {}), ...(hidden ? { hidden: true } : {}), ...(background ? { background } : {}), ...(crop ? { crop } : {}), ...(moves?.length ? { moves } : {}) } }];
+      if (!plays && [from, volume, fade_in, fade_out, duck].some(v => v !== undefined)) throw new AppError(`A ${o.kind} layer makes no sound. from, volume, fades and duck are for video and sound layers`, 422);
+      const left = plays ? round(asset!.probe.duration - (from ?? 0)) : Infinity;
+      if (left < 0.2) throw new AppError(`"${asset!.name}" is only ${asset!.probe.duration.toFixed(1)} s long`, 422);
+      const seconds = o.seconds ?? Math.min(left, o.kind === "sound" ? 600 : o.kind === "video" ? 5 : 3), loud = o.kind === "sound" ? volume ?? 0.6 : volume, low = duck === undefined ? 12 : duck;
+      return [{ op: "layerAdd", layer: { ...rest, clip: c.id, seconds, x: o.x ?? 0.5, y: o.y ?? (o.kind === "video" ? 0.5 : 0.3), width: o.width ?? (o.kind === "text" ? 0.85 : o.kind === "video" ? 1 : 0.5), ...(asset ? { asset: asset.id } : {}), ...(under ?? o.kind === "video" ? { under: true } : {}), ...(hidden ? { hidden: true } : {}), ...(background ? { background } : {}), ...(crop ? { crop } : {}), ...(moves?.length ? { moves } : {}),
+        ...(from ? { from } : {}), ...(loud !== undefined ? { volume: loud } : {}), ...(fade_in ? { fadeIn: fade_in } : {}), ...(fade_out ? { fadeOut: fade_out } : {}), ...(plays && loud !== undefined && low ? { duck: low } : {}) } }];
     }
     case "layer_edit": {
-      const { op: _op, layer, clip, moves, under, hidden, ...set } = o;
+      const { op: _op, layer, clip, moves, under, hidden, fade_in, fade_out, ...set } = o;
       if (o.text) written(o.text);
-      return [{ op: "layerEdit", id: layer, set: { ...set, ...(clip ? { clip: one(clip).id } : {}), ...(moves ? { moves: moves.length ? moves : null } : {}), ...(under !== undefined ? { under: under || null } : {}), ...(hidden !== undefined ? { hidden: hidden || null } : {}) } }];
+      return [{ op: "layerEdit", id: layer, set: { ...set, ...(clip ? { clip: one(clip).id } : {}), ...(moves ? { moves: moves.length ? moves : null } : {}), ...(under !== undefined ? { under: under || null } : {}), ...(hidden !== undefined ? { hidden: hidden || null } : {}), ...(fade_in !== undefined ? { fadeIn: fade_in || null } : {}), ...(fade_out !== undefined ? { fadeOut: fade_out || null } : {}) } }];
     }
+    case "layer_split": return [{ op: "layerSplit", id: o.layer, at: o.at }];
     case "layer_remove": return [{ op: "layerRemove", id: o.layer }];
     case "layer_order": return [{ op: "layerOrder", id: o.layer, to: o.to - 1 }];
     case "lock":

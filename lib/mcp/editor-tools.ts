@@ -83,7 +83,7 @@ export function timelineView(db: Database, projectId: string, version = latestVe
   return {
     project_id: projectId, version, ...(version !== head ? { newest_version: head } : {}), seconds: r2(planDuration(plan.clips)), stage: plan.stage,
     captions: (({ enabled: on, ...look }) => ({ on, ...look }))(plan.captions), color: plan.color ?? "none", brand: plan.brand, end_card: plan.clips.at(-1)?.tail ? plan.cta : undefined,
-    ...(plan.elements ? { layers: plan.elements.map(({ asset, ...e }) => ({ ...e, ...(asset ? { picture: media.get(asset) } : {}) })) } : {}), ...(plan.locks ? { locked: plan.locks } : {}),
+    ...(plan.elements ? { layers: plan.elements.map(({ asset, fadeIn, fadeOut, ...e }) => ({ ...e, ...(fadeIn ? { fade_in: fadeIn } : {}), ...(fadeOut ? { fade_out: fadeOut } : {}), ...(asset ? { picture: media.get(asset) } : {}) })) } : {}), ...(plan.locks ? { locked: plan.locks } : {}),
     sound: { level: !!plan.audio.normalize, volume: plan.audio.volume ?? 1, fade_in: plan.audio.fadeIn ?? 0, fade_out: plan.audio.fadeOut ?? 0, ...(plan.audio.music ? { music: { ...plan.audio.music, mediaId: undefined, file: media.get(plan.audio.music.mediaId) } } : {}) },
     clips, removed: plan.removed.map(x => `${r2(x.start)}-${r2(x.end)} ${x.reason}`), can_undo: !!can.undo, can_redo: !!can.redo,
     preview: preview ? { version: preview.planVersion, up_to_date: preview.planVersion === version } : "none yet",

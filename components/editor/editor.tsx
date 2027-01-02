@@ -8,7 +8,7 @@ import type { Operation } from "@/lib/mcp/editor-schema";
 import { Canvas } from "./canvas";
 import { Inspector } from "./inspector";
 import { Layers, type Selection } from "./layers";
-import { Playback, useProxies } from "./playback";
+import { playedLayers, Playback, useProxies } from "./playback";
 import { DRAG, type Here } from "./library";
 import { Timeline } from "./timeline";
 import { OpenProjects } from "./projects";
@@ -19,7 +19,7 @@ const WORDS: Record<SaveState, string> = { saved: "All changes saved", unsaved: 
 /** A slider or a tick box keeps the focus after it was used, but nobody types into one. */
 const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || ["TEXTAREA", "SELECT"].includes(t.tagName) || (t instanceof HTMLInputElement && !["range", "checkbox", "color"].includes(t.type)));
 const stamp = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`;
-const KEYS: [string, string][] = [["Space", "Play or stop"], ["Ctrl Z", "Undo"], ["Ctrl Shift Z", "Redo"], ["← →", "One frame back or on"], ["Shift ← →", "One second back or on"], ["S", "Split here"], ["[ and ]", "Start or end the scene here"], ["Delete", "Remove what is selected"], ["Ctrl S", "Save now"], ["Ctrl and wheel on the timeline", "Zoom the timeline"], ["Alt while dragging", "Do not settle on the middle"], ["Arrow keys on a caption or title", "Move it"]];
+const KEYS: [string, string][] = [["Space", "Play or stop"], ["Ctrl Z", "Undo"], ["Ctrl Shift Z", "Redo"], ["← →", "One frame back or on"], ["Shift ← →", "One second back or on"], ["S", "Split the scene, or the chosen layer, here"], ["[ and ]", "Start or end the scene here"], ["Delete", "Remove what is selected"], ["Ctrl S", "Save now"], ["Ctrl and wheel on the timeline", "Zoom the timeline"], ["Alt while dragging", "Do not settle on the middle"], ["Arrow keys on a caption or title", "Move it"]];
 
 /** Editing by hand. Everything goes through the same timeline operations an AI app uses, and no model is ever asked. */
 export function Editor({ url, newest, shown, media, ready, can, changed, rendering, upToDate, onSaved, onRender, onSeek, onUnsaved, title, notices, words, left, middle, assistant, review }: {
@@ -33,7 +33,7 @@ export function Editor({ url, newest, shown, media, ready, can, changed, renderi
   const plan = (live ? edits.plan : shown) ?? shown, placed = useMemo(() => place(plan.clips), [plan.clips]), total = planDuration(plan.clips);
   const [time, setTime] = useState(0.05), [selection, setSelection] = useState<Selection>({ kind: "none" }), [help, setHelp] = useState(false), [play, setPlay] = useState(false);
   const [leftTab, setLeft] = useState("media"), [rightTab, setRight] = useState("assistant"), [view, setView] = useState("edit"), [guides, setGuides] = useState(false);
-  const clock = useRef<((t: number) => void) | null>(null), proxies = useProxies(url, plan.sources, play), playing = play && proxies === "ready";
+  const clock = useRef<((t: number) => void) | null>(null), proxies = useProxies(url, [...new Set([...plan.sources, ...playedLayers(plan).filter(e => e.kind === "video").map(e => e.asset!)])], play), playing = play && proxies === "ready";
   const last = placed.at(-1)!, end = Math.max(0, last.from + last.length - 1 / FPS), t = Math.min(time, end), p = placed.findLast(x => x.from <= t + 1e-6) ?? placed[0];
   const at = useMemo(() => ({ p, time: t }), [p, t]), disabled = !live || !ready, unsaved = edits.pending.length > 0;
   useEffect(() => onUnsaved(unsaved), [unsaved, onUnsaved]);
@@ -69,7 +69,8 @@ export function Editor({ url, newest, shown, media, ready, can, changed, renderi
     if ((k === "arrowleft" || k === "arrowright") && !(e.target instanceof HTMLInputElement)) { e.preventDefault(); seek(t + (k === "arrowleft" ? -1 : 1) * (e.shiftKey ? 1 : 1 / FPS)); return; }
     if (k === " " && !(e.target instanceof HTMLElement && e.target.closest("button,summary,a"))) { e.preventDefault(); toggle(); return; }
     if (disabled) return;
-    if (k === "s" && split) void run({ op: "split", at: source, media: c.mediaId });
+    if (k === "s" && selection.kind === "layer") { const e = plan.elements?.find(x => x.id === selection.id), w = e && shows(placed, e), since = w ? Math.round((t - w.from) * 1000) / 1000 : 0; if (e && since >= 0.2 && since <= e.seconds - 0.2) void run({ op: "layer_split", layer: e.id, at: since }); }
+    else if (k === "s" && split) void run({ op: "split", at: source, media: c.mediaId });
     else if (k === "[" && c.end - source >= 0.3 && source > c.start) void run({ op: "trim", clip: c.id, start: source, end: c.end });
     else if (k === "]" && source - c.start >= 0.3) void run({ op: "trim", clip: c.id, start: c.start, end: source });
     else if (k === "delete") remove();
@@ -77,14 +78,25 @@ export function Editor({ url, newest, shown, media, ready, can, changed, renderi
   useEffect(() => { const f = (e: KeyboardEvent) => act.current(e); window.addEventListener("keydown", f); return () => window.removeEventListener("keydown", f); }, []);
 
   const mine = edits.pending.map(o => o.op === "caption_edit" && o.text !== undefined ? `"${o.text}"` : o.op.replaceAll("_", " ")).join(", ");
-  const here: Here = { clip: c.id, num: c.id.slice(1), source: Math.min(Math.max(source, c.start), Math.max(c.start, Math.round((c.end - 0.1) * 1000) / 1000)), time: t, disabled, run, seek, drag: DRAG };
+  /** A file from the library gets a track of its own, from this moment of the video. */
+  const put: Here["place"] = async (name, when = t, spot) => {
+    const m = media.find(x => x.name === name && x.role !== "reference"), host = placed.findLast(x => x.from <= when + 1e-6) ?? placed[0];
+    if (!m || disabled) return false;
+    const kind = m.role === "music" ? "sound" : m.probe.duration ? "video" : "image", r = (n: number) => Math.round(n * 1000) / 1000;
+    const at = r(Math.min(Math.max(host.c.start + (when - host.from) * (host.c.speed ?? 1), host.c.start), host.c.end - 0.1)), known = new Set(plan.elements?.map(e => e.id)), next = `e${Math.max(0, ...[...known].map(i => Number(i.slice(1)))) + 1}`;
+    // Footage put over footage begins as a small picture in the corner; a clip covers the frame.
+    const ok = await run({ op: "layer_add", kind, clip: host.c.id, at, picture: name, ...(kind === "sound" ? {} : m.role === "raw" ? { width: 0.4, x: 0.75, y: 0.2 } : kind === "image" ? { y: 0.3 } : {}), ...spot });
+    if (ok) choose({ kind: "layer", id: next });
+    return ok;
+  };
+  const here: Here = { clip: c.id, num: c.id.slice(1), source: Math.min(Math.max(source, c.start), Math.max(c.start, Math.round((c.end - 0.1) * 1000) / 1000)), time: t, disabled, run, seek, drag: DRAG, place: put };
   const choose = (s: Selection) => { select(s); if (s.kind !== "none") setRight("properties"); };
   const dropped = (e: React.DragEvent) => {
     const name = e.dataTransfer.getData(DRAG), box = e.currentTarget.querySelector('[data-testid="canvas"]')?.getBoundingClientRect();
     if (!name || !box) return;
     e.preventDefault();
     const at = (n: number) => Math.round(Math.max(0, Math.min(1, n)) * 1000) / 1000;
-    void run({ op: "layer_add", kind: "image", clip: c.id, at: here.source, picture: name, seconds: 3, x: at((e.clientX - box.left) / box.width), y: at((e.clientY - box.top) / box.height) });
+    void put(name, t, { x: at((e.clientX - box.left) / box.width), y: at((e.clientY - box.top) / box.height) });
   };
   const views = [{ id: "edit", label: "Edit" }, ...middle], showing = views.some(v => v.id === view) ? view : "edit";
   return (
@@ -120,7 +132,7 @@ export function Editor({ url, newest, shown, media, ready, can, changed, renderi
         <div hidden={showing !== "edit"} className={showing === "edit" ? "flex min-h-0 flex-1 flex-col" : ""}>
           <div className="flex min-h-0 flex-1 flex-col p-3" data-testid="stage" onDragOver={e => { if (!disabled && e.dataTransfer.types.includes(DRAG)) e.preventDefault(); }} onDrop={dropped}>
             <Canvas url={url} plan={plan} saved={live ? newest : shown} media={media} at={at} selection={selection} onSelect={choose} stage={edits.stage} disabled={disabled} playing={playing} clock={clock} guides={guides}
-              video={playing && <Playback url={url} plan={plan} placed={placed} from={t} onTime={(x, draw) => { clock.current?.(x); if (draw) setTime(x); }} onEnd={x => { setTime(x); setPlay(false); }} />} />
+              video={playing && <Playback url={url} plan={plan} media={media} placed={placed} from={t} onTime={(x, draw) => { clock.current?.(x); if (draw) setTime(x); }} onEnd={x => { setTime(x); setPlay(false); }} />} />
           </div>
           <div className="shrink-0 space-y-1 border-t border-line bg-panel px-3 py-1.5">
             <div className="flex items-center gap-2">
@@ -148,7 +160,7 @@ export function Editor({ url, newest, shown, media, ready, can, changed, renderi
         { id: "properties", label: "Properties", body: <div className="space-y-4 p-3"><Layers plan={plan} media={media} clipId={c.id} selection={selection} onSelect={select} run={run} disabled={disabled} /><Inspector plan={plan} media={media} at={at} selection={selection} onSelect={select} edits={edits} disabled={disabled} onSeek={seek} /></div> },
         { id: "review", label: "Review", body: review },
       ]} />}
-      bottom={<Timeline url={url} plan={plan} placed={placed} media={media} words={words} total={total} selected={selection.kind === "clip" || selection.kind === "none" ? c.id : ""} selection={selection} changed={changed} time={t} playing={playing} disabled={disabled} run={run} onSelect={x => { setSelection({ kind: "clip" }); seek(x.from + 0.05); }} onPick={choose} onSeek={seek} />}
+      bottom={<Timeline url={url} plan={plan} placed={placed} media={media} words={words} total={total} selected={selection.kind === "clip" || selection.kind === "none" ? c.id : ""} selection={selection} changed={changed} time={t} playing={playing} disabled={disabled} run={run} dropType={DRAG} onDropFile={(name, when) => void put(name, when)} onSelect={x => { setSelection({ kind: "clip" }); seek(x.from + 0.05); }} onPick={choose} onSeek={seek} />}
     />
   );
 }

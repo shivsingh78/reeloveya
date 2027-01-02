@@ -11,8 +11,8 @@ interface Row { key: string; name: string; detail?: string; select: Selection; p
 /** Everything in the picture at this moment, from the front to the back, and the sound beneath it. */
 export function Layers({ plan, media, clipId, selection, onSelect, run, disabled }: { plan: EditPlan; media: Omit<EditMedia, "file">[]; clipId: string; selection: Selection; onSelect: (s: Selection) => void; run: (...o: Operation[]) => unknown; disabled: boolean }) {
   const clip = plan.clips.find(c => c.id === clipId)!, all = plan.elements ?? [], num = clipId.slice(1);
-  const free = (under: boolean): Row[] => all.map((e, i) => ({ e, i })).filter(x => !!x.e.under === under).reverse().map(({ e, i }) => ({
-    key: e.id, name: e.kind === "text" ? e.text! : media.find(m => m.id === e.asset)?.name ?? "Picture", detail: `${e.kind === "text" ? "Title" : "Picture"}, scene ${e.clip.slice(1)}`, select: { kind: "layer", id: e.id },
+  const free = (under: boolean): Row[] => all.map((e, i) => ({ e, i })).filter(x => x.e.kind !== "sound" && !!x.e.under === under).reverse().map(({ e, i }) => ({
+    key: e.id, name: e.kind === "text" ? e.text! : media.find(m => m.id === e.asset)?.name ?? "Picture", detail: `${{ text: "Title", image: "Picture", video: "Video", sound: "Sound" }[e.kind]}, scene ${e.clip.slice(1)}`, select: { kind: "layer", id: e.id },
     picked: selection.kind === "layer" && selection.id === e.id, lock: e.id, visible: !e.hidden, show: on => ({ op: "layer_edit", layer: e.id, hidden: !on }), order: { id: e.id, n: i + 1 },
   }));
   const s = clip?.scene && clip.scene.template !== "talk" ? clip.scene : undefined;
@@ -25,6 +25,7 @@ export function Layers({ plan, media, clipId, selection, onSelect, run, disabled
     ...free(true),
     { key: "video", name: "Video", detail: `Scene ${num}`, select: { kind: "clip" }, picked: selection.kind === "clip", lock: "video" },
     { key: "audio", name: "Voice", detail: `${Math.round((plan.audio.volume ?? 1) * 100)}%`, select: { kind: "audio" }, picked: selection.kind === "audio", lock: "audio" },
+    ...all.filter(e => e.kind === "sound").map((e): Row => ({ key: e.id, name: media.find(m => m.id === e.asset)?.name ?? "Sound", detail: `Sound, scene ${e.clip.slice(1)}`, select: { kind: "layer", id: e.id }, picked: selection.kind === "layer" && selection.id === e.id, lock: e.id, visible: !e.hidden, show: on => ({ op: "layer_edit", layer: e.id, hidden: !on }) })),
     { key: "music", name: "Background sound", detail: plan.audio.music ? media.find(m => m.id === plan.audio.music!.mediaId)?.name : "None", select: { kind: "music" }, picked: selection.kind === "music", lock: "music" },
   ];
   const icon = "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded text-mute hover:text-fg disabled:opacity-30";
