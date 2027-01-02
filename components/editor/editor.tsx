@@ -22,10 +22,10 @@ const stamp = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padSta
 const KEYS: [string, string][] = [["Space", "Play or stop"], ["Ctrl Z", "Undo"], ["Ctrl Shift Z", "Redo"], ["← →", "One frame back or on"], ["Shift ← →", "One second back or on"], ["S", "Split the scene, or the chosen layer, here"], ["[ and ]", "Start or end the scene here"], ["Delete", "Remove what is selected"], ["Ctrl S", "Save now"], ["Ctrl and wheel on the timeline", "Zoom the timeline"], ["Alt while dragging", "Do not settle on the middle"], ["Arrow keys on a caption or title", "Move it"]];
 
 /** Editing by hand. Everything goes through the same timeline operations an AI app uses, and no model is ever asked. */
-export function Editor({ url, newest, shown, media, ready, can, changed, rendering, upToDate, onSaved, onRender, onSeek, onUnsaved, title, notices, words, left, middle, assistant, review }: {
+export function Editor({ url, newest, shown, media, ready, can, changed, rendering, upToDate, onSaved, onRender, onSeek, onUnsaved, title, notices, words, left, middle, assistant, review, settings }: {
   url: string; newest: EditPlan; /** the version being looked at; only the newest can be changed */ shown: EditPlan; media: Omit<EditMedia, "file">[]; ready: boolean; can: { undo?: string; redo?: string }; changed: Set<string>;
   rendering: string; upToDate: (sharp: boolean) => boolean; onSaved: () => Promise<unknown>; onRender: (sharp: boolean) => Promise<unknown>; onSeek: (time: number) => void; onUnsaved: (n: boolean) => void;
-  title: React.ReactNode; notices: React.ReactNode; words: Map<string, number[]>; left: (h: Here, plan: EditPlan) => Tab[]; /** other views in the place of the picture */ middle: { id: string; label: string; body: (h: Here) => React.ReactNode }[]; assistant: (h: Here) => React.ReactNode; review: React.ReactNode;
+  title: React.ReactNode; notices: React.ReactNode; words: Map<string, number[]>; left: (h: Here, plan: EditPlan) => Tab[]; /** other views in the place of the picture */ middle: { id: string; label: string; body: (h: Here) => React.ReactNode }[]; assistant: (h: Here) => React.ReactNode; review: React.ReactNode; /** what belongs to the project rather than to one version */ settings?: React.ReactNode;
 }) {
   const [sharp, setSharp] = useState(false), [full, setFull] = useState(false);
   useEffect(() => { const f = () => setFull(!!document.fullscreenElement); document.addEventListener("fullscreenchange", f); return () => document.removeEventListener("fullscreenchange", f); }, []);
@@ -157,7 +157,7 @@ export function Editor({ url, newest, shown, media, ready, can, changed, renderi
       </>}
       right={<Tabs name="Assistant and properties" open={rightTab} onOpen={setRight} tabs={[
         { id: "assistant", label: "Assistant", body: assistant(here) },
-        { id: "properties", label: "Properties", body: <div className="space-y-4 p-3"><Layers plan={plan} media={media} clipId={c.id} selection={selection} onSelect={select} run={run} disabled={disabled} /><Inspector plan={plan} media={media} at={at} selection={selection} onSelect={select} edits={edits} disabled={disabled} onSeek={seek} /></div> },
+        { id: "properties", label: "Properties", body: <div className="space-y-4 p-3">{settings}<Layers plan={plan} media={media} clipId={c.id} selection={selection} onSelect={select} run={run} disabled={disabled} /><Inspector plan={plan} media={media} at={at} selection={selection} onSelect={select} edits={edits} disabled={disabled} onSeek={seek} /></div> },
         { id: "review", label: "Review", body: review },
       ]} />}
       bottom={<Timeline url={url} plan={plan} placed={placed} media={media} words={words} total={total} selected={selection.kind === "clip" || selection.kind === "none" ? c.id : ""} selection={selection} changed={changed} time={t} playing={playing} disabled={disabled} run={run} dropType={DRAG} onDropFile={(name, when) => void put(name, when)} onSelect={x => { setSelection({ kind: "clip" }); seek(x.from + 0.05); }} onPick={choose} onSeek={seek} />}

@@ -1,4 +1,5 @@
 /** Analysis, planning and preview run one at a time through the shared job queue. */
+import { scriptFor, whisperCode } from "./languages.ts";
 import { applyStyle, recall } from "./memory.ts";
 import type { Recall } from "./recall.ts";
 import { copyFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
@@ -17,7 +18,7 @@ import { makePlan, planBody, validatePlan } from "./plan.ts";
 import { cuesFor, planDuration } from "./timeline.ts";
 import { keyword, phrases, trackFor } from "./director.ts";
 import { asJob, stopWork } from "../live/work.ts";
-import { applyOps, parseFeedback, type Op } from "./revise.ts";
+import { applyOps, parseFeedback, type Op, inScript } from "./revise.ts";
 import type { Source } from "./select.ts";
 import { readable, writtenIn } from "./written.ts";
 import { storyboard } from "./direct-ai.ts";
@@ -179,7 +180,7 @@ const speech = async (m: EditMedia, silences: [number, number][], work: string, 
 export function speechStale(a: MediaAnalysis, { language, names }: Hearing): boolean {
   const t = a.transcript;
   if (transcriptionProblem(language) || t.status === "no-audio") return false;
-  return t.status === "unavailable" || t.status === "failed" || (t.language ?? "") !== language || (t.vocabulary ?? "") !== names.join(", ")
+  return t.status === "unavailable" || t.status === "failed" || whisperCode(t.language) !== whisperCode(language) || (t.vocabulary ?? "") !== names.join(", ")
     || (!!t.model && t.model !== config().edit.transcribeModel) || t.version !== TRANSCRIBER;
 }
 const faceStale = (a: MediaAnalysis) => !!config().edit.transcribePython && /^Face detection failed|^OpenCV|not configured/.test(a.subjectNote ?? "");
@@ -229,7 +230,9 @@ async function runAnalysis(job: EditJob, note: (t: string) => Promise<unknown>) 
     }
     if (!result) result = await analyzeMedia(m, note, hearing);
     else if (!usable(result)) result = await refresh(m, result, note, hearing);
-    const analysis = result;
+    // The words a new hearing replaces are kept, so that it can be compared with or gone back to.
+    const was = db.editAnalyses.find(a => a.mediaId === m.id), replaced = was && was.transcript !== result.transcript && was.transcript.segments.length ? [was.transcript] : [];
+    const analysis = replaced.length ? { ...result, earlier: [...replaced, ...(was!.earlier ?? [])].slice(0, 3) } : result;
     await repo.update(d => {
       held(d, job); // stopping the speech model looks like a failure to the code that waits for it
       d.editAnalyses = [...d.editAnalyses.filter(a => a.mediaId !== m.id), analysis];
@@ -249,6 +252,8 @@ async function runPlan(job: EditJob, note: (t: string) => Promise<unknown>) {
   // The rough cut is judged on its cuts and framing alone. Graphics and captions come after it is approved.
   const rough = { ...body, stage: "rough" as const, captions: { ...body.captions, enabled: false }, clips: body.clips.map(c => ({ ...c, zoom: "none" as const, callout: undefined, broll: undefined })) };
   const styled = applyStyle(rough, known.rules, sources, project, assets, "rough");
+  const wanted = scriptFor(project);
+  if (wanted) inScript(styled.body.clips, wanted, sources);
   const ready = validatePlan(JSON.parse(JSON.stringify(styled.body)), job.projectId, db.editMedia);
   return repo.update(d => held(d, job) && unmoved(d, job) && addPlan(d, job.projectId, ready, { planner, ai, memory: remembered(known, styled.changes), key: `plan:${job.id}` }).version); // earlier versions are never changed
 }
@@ -259,6 +264,8 @@ async function runCompose(job: EditJob, note: (t: string) => Promise<unknown>) {
   const assets = db.editMedia.filter(m => m.projectId === job.projectId && m.role === "broll"), sources = sourcesOf(db, job.projectId), known = recall(db, project, readerNow());
   const made = await storyboard(planBody(planAt(db, job.projectId, job.planVersion!)), sources, { brief: { ...project, memory: known }, assets }, note);
   const styled = applyStyle(made.body, known.rules, sources, project, assets, "edit");
+  const script = scriptFor(project);
+  if (script) inScript(styled.body.clips, script, sources);
   const body = validatePlan(JSON.parse(JSON.stringify(styled.body)), job.projectId, db.editMedia);
   return repo.update(d => held(d, job) && unmoved(d, job) && addPlan(d, job.projectId, body, { planner: made.planner, ai: made.ai, parentVersion: job.planVersion, changes: [`Composed ${body.clips.length} scenes from the approved rough cut`, ...(styled.changes.length ? [`From the client's style: ${styled.changes.join(", ")}`.slice(0, 300)] : [])], memory: remembered(known, styled.changes), key: `compose:${job.id}` }).version);
 }
@@ -284,6 +291,8 @@ async function firstTimeline(job: EditJob, note: (t: string) => Promise<unknown>
   const sources = sourcesOf(db, job.projectId);
   const { planner, ai: _ai, ...body } = await makePlan({ projectId: job.projectId, aspect: project.aspect, sources, refs: db.editReferences.filter(r => r.projectId === job.projectId), brief: project, rulesOnly: true });
   const known = recall(db, project, "app"), styled = applyStyle(openTimeline(body, sources), known.rules, sources, project, [], "rough");
+  const script = scriptFor(project);
+  if (script) inScript(styled.body.clips, script, sources);
   const open = validatePlan(JSON.parse(JSON.stringify(styled.body)), job.projectId, db.editMedia);
   return repo.update(d => held(d, job) && latestVersion(d, job.projectId) || addPlan(d, job.projectId, open, { planner, changes: ["First timeline: pauses and false starts removed", ...styled.changes.map(c => `${c}, from the client's style`)], memory: remembered(known, styled.changes), key: `timeline:${job.id}` }).version);
 }

@@ -186,6 +186,18 @@ try {
   check(asked() === askedBefore, "no manual change asked a model", `${asked() - askedBefore} requests, ${await version() - started} versions`);
   check(sum() === original, "the original is unchanged");
 
+  // The language of a project that already exists, changed on its editor screen.
+  const count = await version(), clipsNow = async () => (await head()).clips.map(c => [c.id, c.start, c.end]), cuts = await clipsNow();
+  await page.getByRole("tab", { name: "Properties" }).click();
+  await page.locator("summary", { hasText: "Language" }).click();
+  await page.getByLabel("Spoken language").selectOption("hi");
+  await page.getByRole("button", { name: "Transcribe again" }).waitFor({ timeout: 10000 });
+  check((await page.getByRole("button", { name: "Use the transcript for captions" }).isDisabled()) && await version() === count, "a new spoken language asks to be transcribed again and changes no version");
+  await page.getByRole("button", { name: "Transcribe again" }).click();
+  await page.getByRole("button", { name: "Transcribe again" }).waitFor({ state: "detached", timeout: 60000 });
+  check(await version() === count && JSON.stringify(await clipsNow()) === JSON.stringify(cuts), "transcribed again without a new upload; the timeline is as it was");
+  await page.getByRole("button", { name: "Devanagari", exact: true }).waitFor();
+  await page.screenshot({ path: `${shots}/language.png` });
   const other = await browser.newContext(); await login(other, "b@test.local");
   const p = await head(), still = `${api}/frame?v=${p.version}&clip=${p.clips[0].id}&t=1`;
   check((await context.request.get(still)).ok() && (await other.request.get(still)).status() === 404 && (await other.request.get(`${api}/proxy?media=${p.sources[0]}`)).status() === 404 && (await fetch(still)).status === 401 && (await fetch(`${base}/api/edit/overlay`)).status === 401, "stills are private");

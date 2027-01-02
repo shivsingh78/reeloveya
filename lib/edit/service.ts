@@ -1,4 +1,5 @@
 /** Projects, uploads and references. Every lookup goes through the owner check. */
+import { SCRIPTS, SPOKEN, spoken } from "./languages.ts";
 import { LUT_BYTES, parseLut } from "./lut.ts";
 import { readFileSync, chmodSync, createWriteStream, mkdirSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
@@ -33,7 +34,8 @@ function brief(input: Record<string, unknown>) {
   const target = Number(input.targetSec);
   return {
     context: text(input.context, 600), instructions: text(input.instructions, 600), brand: text(input.brand, 40),
-    ...("language" in input ? { language: input.language === "hi" || input.language === "en" ? input.language as "hi" | "en" : undefined } : {}),
+    ...("language" in input ? { language: spoken(String(input.language ?? ""))?.id || undefined } : {}),
+    ...("captionScript" in input ? { captionScript: SCRIPTS.find(x => x.id === input.captionScript)?.id } : {}),
     targetSec: Number.isFinite(target) && target >= 5 && target <= 600 ? Math.round(target) : undefined,
   };
 }
@@ -41,7 +43,12 @@ function brief(input: Record<string, unknown>) {
 export async function updateBrief(who: Principal, projectId: string, input: Record<string, unknown>) {
   return repo.update(db => {
     const p = owned(db, who, projectId);
-    Object.assign(p, brief(input), { updatedAt: now() });
+    if (input.language && !spoken(String(input.language))) throw new AppError(`Unknown language. Choose one of: ${SPOKEN.map(l => l.id || "automatic").join(", ")}`);
+    // Only what was sent is changed: setting the language must not empty the brand or the instructions.
+    const next = Object.fromEntries(Object.entries(brief(input)).filter(([k]) => k in input));
+    if ("language" in next && next.language !== p.language && db.editJobs.some(j => j.projectId === projectId && j.kind === "analyze" && (j.status === "queued" || j.status === "running")))
+      throw new AppError("The footage is being transcribed. Cancel that or wait for it before changing the language.", 409);
+    Object.assign(p, next, { updatedAt: now() });
     return p;
   });
 }

@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, api, Badge, Label, Loading, Title } from "@/components/ui";
 import { useLive } from "@/components/live";
+import { LanguagePanel } from "@/components/editor/language";
 import { Editor } from "@/components/editor/editor";
 import { SceneSheet } from "@/components/editor/scenes-sheet";
 import { Assistant } from "@/components/editor/assistant";
@@ -132,6 +133,9 @@ export default function Workspace() {
   const change = (text: string, scope = "video") => workflow({ action: "changes", feedback: text, keep: scope, version: newest });
   const operate = (op: object) => act(() => api(`${base}/timeline`, { method: "POST", body: { base_version: newest, operations: [op] } }));
   const rendering = data.jobs.find(j => j.kind === "preview" && j.planVersion === newest && (j.status === "queued" || j.status === "running"));
+  const language = (timeline: boolean) => <LanguagePanel project={data.project} transcripts={data.analyses.filter(a => raw.some(m => m.id === a.mediaId)).map(a => a.transcript)} busy={!ready || pending}
+    save={body => void act(() => api(base, { method: "PATCH", body }))} transcribe={data.analyses.length ? () => void act(() => api(`${base}/analyze`, { method: "POST" })) : undefined}
+    operate={timeline && latest ? op => void operate(op) : undefined} />;
   const addRef = (body: object) => act(() => api(`${base}/references`, { method: "POST", body }));
   const submit = (fn: (values: Record<string, string>, form: HTMLFormElement) => unknown) => (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -296,6 +300,7 @@ export default function Workspace() {
           {footage}
           <section className="card space-y-3">
             <h2 className="font-medium">What should this video do?</h2>
+            {language(false)}
             <form className="space-y-3" onSubmit={submit(v => act(async () => {
               await api(base, { method: "PATCH", body: v });
               setFlow(await api<Flow>(`${base}/workflow`, { method: "POST", body: { action: "start" } }));
@@ -461,7 +466,7 @@ export default function Workspace() {
   return (
     <Editor url={base} newest={head} shown={plan} media={data.media} ready={ready && !pending} can={can} changed={latest ? changed : new Set()} rendering={rendering ? rendering.progress || "Rendering the preview" : ""} upToDate={big => data.jobs.some(j => j.kind === "preview" && j.planVersion === newest && j.status === "completed" && (!big || !!j.sharp))}
       onSaved={reload} onRender={sharp => act(() => api(`${base}/previews`, { method: "POST", body: { planVersion: shown.current.newest, sharp } }))} onSeek={seekPlayer} onUnsaved={setEditing}
-      words={wordTimes} middle={views} review={review}
+      words={wordTimes} middle={views} review={review} settings={language(true)}
       title={<><Link href="/editor" aria-label="All projects" className="tool"><ArrowLeft size={16} /></Link><h1 className="max-w-56 truncate text-[15px] font-semibold" title={data.project.name}>{data.project.name}</h1>{status}</>}
       notices={<div className="max-h-[40vh] overflow-y-auto empty:hidden">{msg && <div className="px-3 pt-2"><Alert>{msg}</Alert></div>}{(notice || working || flow.status === "paused" || flow.error || byRules) && <div className="notices px-3 pt-2">{footageMessages}</div>}</div>}
       left={here => [

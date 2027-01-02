@@ -1,4 +1,5 @@
 /** Direct changes to a timeline, by a person or an outside AI app. Each call makes one new version or none. */
+import { scriptFor } from "./languages.ts";
 import { FPS } from "./timeline.ts";
 import { speechSplit } from "./pauses.ts";
 import { GRAPHICS } from "./templates.ts";
@@ -108,6 +109,8 @@ function translate(o: Operation, body: PlanBody, sources: Source[], media: EditM
       if (!Object.keys(given).length) throw new AppError("Say what should change about the captions", 422);
       return [{ op: "captions", ...given } as Op];
     }
+    case "caption_script": return [{ op: "captionScript", script: o.script }];
+    case "captions_from_transcript": return [{ op: "recaption", script: scriptFor(project) }];
     case "caption_text": return [{ op: "captionText", from: o.from, to: o.to }];
     case "graphic": { const c = one(o.clip); return [{ op: "scene", clip: c.id, spec: graphic(o, c, assets, said(), project, own) }]; }
     case "caption_edit": return [{ op: "captionEdit", clip: one(o.clip).id, line: o.line, text: o.text === undefined ? undefined : written(o.text), start: o.start, end: o.end }];
@@ -226,6 +229,9 @@ export async function applyTimeline(who: Principal, projectId: string, base: num
     }
     for (const c of body.clips) for (const q of c.captions) if (body.stage === "edit" && q.key === undefined) { const k = keyword(q.text); if (k) q.key = k; }
     if (isDeepStrictEqual(JSON.parse(JSON.stringify(body)), JSON.parse(JSON.stringify(planBody(current))))) throw new AppError("That would change nothing: the timeline already looks like this.", 422);
+    // The chosen script also holds for captions made later.
+    const chosen = ops.findLast(o => o.op === "caption_script");
+    if (chosen?.op === "caption_script") project.captionScript = chosen.script;
     const made = addPlan(db, projectId, body, { ai: carried(current, body), planner, parentVersion: head, changes: changes.map(c => c.slice(0, 300)), key });
     if (own) {
       const spellings = ops.flatMap(o => { const was = o.op === "caption_edit" && o.text ? current.clips.find(c => c.id === o.clip)?.captions[o.line - 1]?.text : undefined; return was && o.op === "caption_edit" ? respelled(was, o.text!) : []; });

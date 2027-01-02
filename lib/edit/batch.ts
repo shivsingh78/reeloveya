@@ -1,6 +1,7 @@
 /** Many videos at once. Every video is an ordinary project; this decides only what it does next, one heavy step at a
  *  time, and remembers where each one stands. A failed video never holds up the others, and nothing is approved or
  *  exported unless a person says so. */
+import { spoken } from "./languages.ts";
 import { statfsSync } from "node:fs";
 import { freemem } from "node:os";
 import type { Principal } from "../auth.ts";
@@ -118,7 +119,7 @@ export async function createBatch(who: Principal, input: Record<string, unknown>
     if (input.clientId && !db.clients.some(c => c.id === input.clientId && c.ownerId === who.id)) throw new AppError("Client not found", 404);
     const cloud = input.cloud === "openai" || input.cloud === "anthropic" ? input.cloud : undefined;
     const b: Batch = { id: newId(), ownerId: who.id, name, createdAt: now(), status: "open", items: [], ...(input.clientId ? { clientId: String(input.clientId) } : {}), ...(cloud ? { cloud } : {}),
-      brief: JSON.parse(JSON.stringify({ context: words(input.context, 600), instructions: words(input.instructions, 600), brand: words(input.brand, 40), language: input.language === "hi" || input.language === "en" ? input.language : undefined, targetSec: target >= 5 && target <= 600 ? Math.round(target) : undefined })) };
+      brief: JSON.parse(JSON.stringify({ context: words(input.context, 600), instructions: words(input.instructions, 600), brand: words(input.brand, 40), language: spoken(String(input.language ?? ""))?.id || undefined, targetSec: target >= 5 && target <= 600 ? Math.round(target) : undefined })) };
     db.batches.unshift(b);
     return b;
   });

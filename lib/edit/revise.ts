@@ -1,5 +1,6 @@
 /** Feedback becomes a short list of typed operations applied to the existing timeline. Everything a
  *  request does not mention stays exactly as it was. */
+import { romanise } from "./sound.ts";
 import { GRAPHICS } from "./templates.ts";
 import { isDeepStrictEqual } from "node:util";
 import { keyword, phrases, sceneFor, trackFor, type Context } from "./director.ts";
@@ -10,7 +11,7 @@ import { curveOf, divide, moveAt, pathOf } from "./motion.ts";
 import { fitTarget, sentences, type Segment, type Source } from "./select.ts";
 import { FLOATING } from "./scene-markup.ts";
 import { inRoman, linesFor, LONGEST, readable, recaption, timedWords } from "./written.ts";
-import type { Aspect, CaptionStyle, Clip, ColorPreset, Cue, EditMedia, Element, Music, PlanBody, RemovalReason, SceneSpec } from "./types.ts";
+import type { Aspect, CaptionStyle, Clip, ColorPreset, Cue, EditMedia, Element, Music, PlanBody, RemovalReason, SceneSpec, Word } from "./types.ts";
 
 export type Op =
   | { op: "removeClips"; clips: string[] }
@@ -23,6 +24,8 @@ export type Op =
   | { op: "restore"; reason: "silence" | "cuts" }
   | { op: "captions"; enabled?: boolean; position?: "top" | "middle" | "bottom"; size?: "medium" | "large"; animation?: "none" | "rise" | "word" } & { [K in keyof CaptionStyle]?: CaptionStyle[K] | null }
   | { op: "captionText"; from: string; to: string }
+  | { op: "captionScript"; script: "roman" | "devanagari" }
+  | { op: "recaption"; script?: "roman" | "devanagari" }
   | { op: "tidyCaptions" }
   | { op: "captionEdit"; clip: string; line: number; text?: string; start?: number; end?: number }
   | { op: "captionAdd"; clip: string; text: string; start: number; end: number }
@@ -179,6 +182,29 @@ function keepOverlays(c: Clip): Clip {
 }
 const part = (c: Clip, start: number, end: number, id: string): Clip => keepOverlays({ ...c, id, start: round(start), end: round(end), captions: clampCues(c, start, end), ...(round(start) !== c.start ? { track: undefined } : {}), ...(c.scene ? { scene: { ...c.scene, items: c.scene.items?.filter(x => x.at >= start && x.at <= end) } } : {}) });
 
+/** Rewrites captions in one script without touching a time. Roman letters are spelled from the Devanagari; the way back
+ *  takes the words the speech model heard then, where the line still says what it heard. Returns how many lines it could not. */
+export function inScript(clips: Clip[], script: "roman" | "devanagari", sources: Source[]): number {
+  const HINDI = /\p{Script=Devanagari}/u, plain = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  let kept = 0;
+  for (const c of clips) {
+    const heard = sources.find(s => s.media.id === c.mediaId)?.analysis.transcript.segments.flatMap(s => s.words) ?? [];
+    c.captions = c.captions.map(q => {
+      let words: Word[] | undefined;
+      if (script === "roman") { if (!HINDI.test(q.text)) return q; words = timedWords(q).map(w => ({ ...w, word: romanise(w.word) })); }
+      else {
+        if (HINDI.test(q.text)) return q;
+        const then = heard.filter(w => (w.start + w.end) / 2 >= q.start && (w.start + w.end) / 2 < q.end);
+        if (!then.some(w => HINDI.test(w.word)) || plain(then.map(w => romanise(w.word)).join("")) !== plain(q.text)) { if (q.text.match(/\p{L}/u)) kept++; return q; }
+        words = then.map(w => ({ start: w.start, end: w.end, word: w.word }));
+      }
+      const text = words.map(w => w.word).join(" ").slice(0, 90), key = q.key ? keyword(text) : undefined, { key: _k, words: _w, ...rest } = q;
+      return { ...rest, text, ...(words.length <= 12 ? { words: words.map(w => ({ start: w.start, end: w.end, word: w.word.slice(0, 60) })) } : {}), ...(key ? { key } : {}) };
+    });
+  }
+  return kept;
+}
+
 /** Returns a new body; the given one is not changed. */
 export function applyOps(input: PlanBody, ops: Op[], sources: Source[], about = "", broll: EditMedia[] = [], brief?: Context["brief"]): { body: PlanBody; changes: string[] } {
   const body = structuredClone(input), roman = inRoman(input);
@@ -261,6 +287,23 @@ export function applyOps(input: PlanBody, ops: Op[], sources: Source[], about = 
       if (!out.length) fail("That would remove every clip.");
       body.clips = out;
       changes.push(o.op === "split" ? `Split at ${divided} s of the footage${o.asked === undefined ? "" : ` (asked for ${round(o.asked)} s, which is inside a word)`}` : `Cut ${round(from)}–${round(to)} s of the footage`);
+    } else if (o.op === "captionScript") {
+      const kept = inScript(body.clips, o.script, sources);
+      if (!body.clips.some(c => c.captions.length)) fail("There are no captions to rewrite yet.");
+      changes.push(`Captions in ${o.script === "roman" ? "Roman letters" : "Devanagari"}; times unchanged${kept ? ` (${kept} corrected line(s) left as typed)` : ""}`);
+    } else if (o.op === "recaption") {
+      // The words as they were last heard replace the captions. Lines set by hand stay, and no clip is moved.
+      let stayed = 0;
+      for (const c of body.clips) {
+        const { analysis } = by.get(c.mediaId)!, mine = c.captions.filter(q => q.fixed);
+        stayed += mine.length;
+        const fresh = readable(phrases(cuesFor(analysis, c.start, c.end)), c).filter(q => !mine.some(m => q.start < m.end && q.end > m.start));
+        c.captions = [...mine, ...fresh.map(q => { const key = keyword(q.text); return { ...q, ...(key ? { key } : {}) }; })].sort((a, b) => a.start - b.start);
+      }
+      if (o.script) inScript(body.clips, o.script, sources);
+      if (!body.clips.some(c => c.captions.length)) fail("The transcript has no words for these clips.");
+      const quoting = body.clips.filter(c => c.scene && (c.scene.title || c.scene.items?.length || c.scene.value !== undefined)).map(c => c.id.slice(1));
+      changes.push(`Captions taken from the latest transcript${stayed ? `, keeping ${stayed} corrected line(s)` : ""}${quoting.length ? `. Check the words on the graphics of clip ${quoting.join(", ")}` : ""}`);
     } else if (o.op === "keyframes") {
       const [c] = pick([o.clip]);
       if (o.points.length) { c.keyframes = [...o.points].sort((a, b) => a.at - b.at); c.zoom = "none"; } else delete c.keyframes;

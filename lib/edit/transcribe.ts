@@ -4,6 +4,7 @@ import path from "node:path";
 import { config } from "../env.ts";
 import { ffmpegPath, run } from "../render/probe.ts";
 import { INPUT_GUARD } from "./media.ts";
+import { whisperCode } from "./languages.ts";
 import { spellEnglish, spellNames } from "./sound.ts";
 import type { Transcript } from "./types.ts";
 
@@ -15,7 +16,7 @@ export function transcriptionProblem(language = ""): string {
   if (!existsSync(python)) return "TRANSCRIBE_PYTHON does not point to a file";
   if (!model) return "No speech model has been chosen. Choose one under Setup";
   if (path.isAbsolute(model) && !existsSync(path.join(model, "model.bin"))) return "The speech model is no longer in its folder. Choose one under Setup";
-  if (language && language !== "en" && model.endsWith(".en")) return `${ENGLISH_ONLY}: ${path.basename(model)} cannot hear Hindi or Hinglish. Set TRANSCRIBE_MODEL to a multilingual model, such as large-v3-turbo, or set the spoken language to English`;
+  if (language && whisperCode(language) !== "en" && model.endsWith(".en")) return `${ENGLISH_ONLY}: ${path.basename(model)} cannot hear Hindi or Hinglish. Set TRANSCRIBE_MODEL to a multilingual model, such as large-v3-turbo, or set the spoken language to English`;
   return "";
 }
 
@@ -51,7 +52,7 @@ export async function transcribe(file: string, work: string, language = "", name
   const c = config().edit, wav = path.join(work, "speech.wav");
   try {
     await run(ffmpegPath(), ["-v", "error", "-y", ...INPUT_GUARD, "-i", path.resolve(file), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav], { timeout: 600_000 });
-    const { stdout, stderr } = await run(c.transcribePython, [path.join(process.cwd(), "scripts/transcribe.py"), wav, c.transcribeModel, String(c.threads), language], {
+    const { stdout, stderr } = await run(c.transcribePython, [path.join(process.cwd(), "scripts/transcribe.py"), wav, c.transcribeModel, String(c.threads), whisperCode(language)], {
       timeout: c.transcribeTimeoutSec * 1000, maxBuffer: 20 * 1024 * 1024,
       env: pythonEnv(),
     });

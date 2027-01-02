@@ -97,6 +97,18 @@ A sheet of all of them is in `docs/motion-graphics.png`, made with sample words.
 Not checked: Hindi or very long text in the graphics, 16:9 and 1:1, real footage, and nobody has judged how they look in motion.
 The next work on them is in `docs/STUDIO-UPGRADE.md`.
 
+### Language of an existing project (phase A of the transcription work)
+- The spoken language (automatic, Hindi, Hinglish, English; one line each in `lib/edit/languages.ts`) can be changed on the project and
+  editor screens, through `PATCH /api/edit/projects/:id`, and by AI apps with `analyze_video` `language`. Only the fields sent are
+  changed; before, sending the language alone emptied the brand, brief and instructions.
+- "Transcribe again" uses the stored footage. Timelines are not touched, and the replaced transcript is kept (three at most).
+- "Use the transcript for captions" (`captions_from_transcript`) makes a new version; corrected lines stay and no clip moves.
+- Caption letters, Roman or Devanagari (`caption_script`), change without transcribing and without moving a time. A line typed in
+  Roman letters is left as typed when switching to Devanagari.
+- Checked: 213 unit tests, all browser suites (44 manual-editor checks, including changing the language on screen), 17 provider tests, 32
+  stored versions identical. The speech model in these tests is a stand-in.
+- Not done: translated captions, and the reliability faults (missing passages, zero-length words, automatic language), which are next.
+
 ### Fix: zoom easing and splits inside words
 - `zoom_keyframes` accepted `ease` and dropped it when saving, both for AI apps and for moves added by hand. It is now kept.
 - An AI app's split inside a word moves to the nearest pause, else the nearest word edge, at most 0.6 s (`exact: true` keeps the moment

@@ -1,4 +1,5 @@
 "use client";
+import { SPOKEN } from "@/lib/edit/languages";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -24,7 +25,7 @@ export default function Batches() {
           <Label text="Name"><input name="name" className="field" maxLength={80} required /></Label>
           <div className="grid gap-3 sm:grid-cols-2">
             <Label text="Client"><select name="clientId" aria-label="Client" className="field"><option value="">None</option>{clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Label>
-            <Label text="Spoken language"><select name="language" aria-label="Spoken language" className="field"><option value="hi">Hindi or Hinglish</option><option value="en">English</option><option value="">Detect automatically</option></select></Label>
+            <Label text="Spoken language"><select name="language" aria-label="Spoken language" className="field">{[...SPOKEN].sort((a, b) => Number(b.id === "hi-en") - Number(a.id === "hi-en")).map(l => <option key={l.id} value={l.id}>{l.label}</option>)}</select></Label>
             <Label text="Target length in seconds"><input name="targetSec" type="number" min={5} max={600} className="field" placeholder="Keep all" /></Label>
             <Label text="Brand name on screen"><input name="brand" className="field" maxLength={40} placeholder="None" /></Label>
           </div>

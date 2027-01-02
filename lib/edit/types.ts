@@ -5,7 +5,8 @@ export interface Approval { version: number; planHash: string; by: string; at: s
 export interface EditProject {
   id: string; ownerId: string; name: string; aspect: Aspect; createdAt: string; updatedAt: string;
   context?: string; instructions?: string; targetSec?: number; brand?: string;
-  language?: "hi" | "en"; // spoken language; unset lets the speech model decide
+  language?: string; // spoken language, an id from languages.ts; unset lets the speech model decide
+  captionScript?: "roman" | "devanagari"; // unset: as the speech model wrote it
   approval?: Approval; // cleared by every new plan version
   roughApproval?: Approval;
   run?: number; // workflow thread number
@@ -31,6 +32,7 @@ export interface Transcript {
   segments: { start: number; end: number; text: string; words: Word[] }[];
 }
 export interface MediaAnalysis {
+  earlier?: Transcript[]; // transcripts that a later hearing replaced, newest first
   id: string; projectId: string; mediaId: string; sha256: string; createdAt: string;
   scenes: number[]; silences: [number, number][]; fades: number;
   frames: { t: number; file: string }[]; transcript: Transcript;
@@ -163,7 +165,7 @@ export interface BatchItem {
 }
 export interface Batch {
   id: string; ownerId: string; name: string; createdAt: string; clientId?: string; status: "open" | "paused" | "cancelled";
-  brief: { context?: string; instructions?: string; brand?: string; language?: "hi" | "en"; targetSec?: number };
+  brief: { context?: string; instructions?: string; brand?: string; language?: string; targetSec?: number };
   cloud?: "openai" | "anthropic"; // the person allowed this company for every video of the batch
   items: BatchItem[];
 }

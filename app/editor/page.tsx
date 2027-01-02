@@ -1,4 +1,5 @@
 "use client";
+import { SPOKEN } from "@/lib/edit/languages";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -8,7 +9,7 @@ import type { EditProject } from "@/lib/edit/types";
 export default function Editor() {
   const router = useRouter();
   const [projects, setProjects] = useState<EditProject[]>();
-  const [language, setLanguage] = useState("hi");
+  const [language, setLanguage] = useState("hi-en");
   const [name, setName] = useState(""), [clients, setClients] = useState<{ id: string; name: string }[]>([]), [clientId, setClientId] = useState("");
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
@@ -23,7 +24,7 @@ export default function Editor() {
       <Title title="AI Video Editor" sub="Upload your own footage, describe or attach a style, and get an edited preview. Originals are never changed."><div className="flex flex-wrap gap-2"><Link href="/editor/batches" className="btn">Many videos at once</Link><Link href="/editor/clients" className="btn">Clients and styles</Link></div></Title>
       <form onSubmit={create} className="card mb-4 flex flex-wrap items-end gap-3">
         <div className="min-w-56 flex-1"><Label text="Project name"><input className="field" value={name} onChange={e => setName(e.target.value)} maxLength={80} required /></Label></div>
-        <Label text="Spoken language"><select className="field" value={language} onChange={e => setLanguage(e.target.value)}><option value="hi">Hindi or Hinglish</option><option value="en">English</option><option value="">Detect automatically</option></select></Label>
+        <Label text="Spoken language"><select className="field" value={language} onChange={e => setLanguage(e.target.value)}>{SPOKEN.map(l => <option key={l.id} value={l.id}>{l.label}</option>)}</select></Label>
         {clients.length > 0 && <Label text="Client"><select aria-label="Client" className="field" value={clientId} onChange={e => setClientId(e.target.value)}><option value="">None</option>{clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Label>}
         <p className="text-xs text-mute">Output: vertical 9:16 reel, 1080×1920.</p>
         <button className="btn btn-primary" disabled={busy}>Create project</button>
