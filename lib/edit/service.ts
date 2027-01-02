@@ -83,7 +83,8 @@ export async function projectDetail(who: Principal, projectId: string) {
   return {
     project,
     media: mine(db.editMedia).map(({ file: _f, ...m }) => m),
-    analyses: mine(db.editAnalyses).map(a => ({ ...a, frames: a.frames.map(f => ({ t: f.t })) })),
+    analyses: mine(db.editAnalyses).map(({ earlier, later, ...a }) => ({ ...a, frames: a.frames.map(f => ({ t: f.t })),
+      history: (earlier ?? []).map(({ note, at }) => ({ note, at })), redo: later?.length ?? 0 })),
     references: mine(db.editReferences),
     // The newest version whole; earlier ones by name only. Their contents are asked for when they are looked at.
     plans: mine(db.editPlans).sort((a, b) => b.version - a.version).map((p, i) => i ? summary(p) : p),

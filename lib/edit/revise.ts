@@ -26,6 +26,7 @@ export type Op =
   | { op: "captionText"; from: string; to: string }
   | { op: "captionScript"; script: "roman" | "devanagari" }
   | { op: "recaption"; script?: "roman" | "devanagari" }
+  | { op: "recaptionSpan"; mediaId: string; from: number; to: number; script?: "roman" | "devanagari" }
   | { op: "tidyCaptions" }
   | { op: "captionEdit"; clip: string; line: number; text?: string; start?: number; end?: number }
   | { op: "captionAdd"; clip: string; text: string; start: number; end: number }
@@ -304,6 +305,34 @@ export function applyOps(input: PlanBody, ops: Op[], sources: Source[], about = 
       if (!body.clips.some(c => c.captions.length)) fail("The transcript has no words for these clips.");
       const quoting = body.clips.filter(c => c.scene && (c.scene.title || c.scene.items?.length || c.scene.value !== undefined)).map(c => c.id.slice(1));
       changes.push(`Captions taken from the latest transcript${stayed ? `, keeping ${stayed} corrected line(s)` : ""}${quoting.length ? `. Check the words on the graphics of clip ${quoting.join(", ")}` : ""}`);
+    } else if (o.op === "recaptionSpan") {
+      // Only the words inside the corrected stretch are taken over. The rest of each line, its times and any hand edit stay.
+      const heard = by.get(o.mediaId)?.analysis.transcript.segments.flatMap(s => s.words) ?? fail("That footage is not in the video.");
+      const inside = (w: { start: number; end: number }) => (w.start + w.end) / 2 >= o.from - 0.001 && (w.start + w.end) / 2 <= o.to + 0.001;
+      const roman_ = o.script ? o.script === "roman" : roman, spelled = (w: Word) => ({ start: w.start, end: w.end, word: (roman_ ? romanise(w.word) : w.word).slice(0, 60) });
+      let touched = 0;
+      for (const c of body.clips) {
+        if (c.mediaId !== o.mediaId || c.start >= o.to || c.end <= o.from || !c.captions.length) continue;
+        const new_ = heard.filter(w => inside(w) && (w.start + w.end) / 2 >= c.start && (w.start + w.end) / 2 < c.end), used = new Set<Word>();
+        const lines = c.captions.flatMap(q => {
+          if (q.start >= o.to || q.end <= o.from) return [q];
+          const mine = new_.filter(w => !used.has(w) && (w.start + w.end) / 2 >= q.start && (w.start + w.end) / 2 < q.end);
+          mine.forEach(w => used.add(w));
+          const words = [...timedWords(q).filter(w => !inside(w)), ...mine.map(spelled)].sort((a, b) => a.start - b.start), text = words.map(w => w.word).join(" ").slice(0, 90);
+          if (text === q.text) return [q];
+          touched++;
+          const key = keyword(text), { key: _k, words: _w, ...rest } = q;
+          return words.length ? [{ ...rest, text, ...(words.length <= 12 ? { words } : {}), ...(key ? { key } : {}) }] : [];
+        });
+        // Words where no line was: added speech, or a passage that had been missing.
+        const alone = new_.filter(w => !used.has(w) && !lines.some(q => (w.start + w.end) / 2 >= q.start && (w.start + w.end) / 2 < q.end)).map(spelled);
+        const fresh = alone.length ? linesFor({ ...by.get(o.mediaId)!.analysis, transcript: { status: "done", detail: "", segments: [{ start: alone[0].start, end: alone.at(-1)!.end, text: "", words: alone }] } }, [], Math.max(c.start, alone[0].start), Math.min(c.end, alone.at(-1)!.end), roman_)
+          .filter(n => !lines.some(q => n.start < q.end && n.end > q.start)) : [];
+        touched += fresh.length;
+        c.captions = [...lines, ...fresh].sort((a, b) => a.start - b.start);
+      }
+      if (!touched) fail("That would change nothing: no caption shows those words differently.");
+      changes.push(`${touched} caption line(s) updated from the corrected transcript; no clip moved`);
     } else if (o.op === "keyframes") {
       const [c] = pick([o.clip]);
       if (o.points.length) { c.keyframes = [...o.points].sort((a, b) => a.at - b.at); c.zoom = "none"; } else delete c.keyframes;

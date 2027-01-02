@@ -52,12 +52,12 @@ export function reliability(made: Transcript, silences: [number, number][], dura
   };
 }
 
-export async function transcribe(file: string, work: string, language = "", names: string[] = []): Promise<Transcript> {
+export async function transcribe(file: string, work: string, language = "", names: string[] = [], section?: [number, number]): Promise<Transcript> {
   const problem = transcriptionProblem(language), vocabulary = names.join(", ");
   if (problem) return { status: "unavailable", detail: problem, segments: [] };
   const c = config().edit, wav = path.join(work, "speech.wav");
   try {
-    await run(ffmpegPath(), ["-v", "error", "-y", ...INPUT_GUARD, "-i", path.resolve(file), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav], { timeout: 600_000 });
+    await run(ffmpegPath(), ["-v", "error", "-y", ...INPUT_GUARD, ...(section ? ["-ss", String(section[0]), "-t", String(section[1] - section[0])] : []), "-i", path.resolve(file), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav], { timeout: 600_000 });
     const { stdout } = await run(c.transcribePython, [path.join(process.cwd(), "scripts/transcribe.py"), wav, c.transcribeModel, String(c.threads), whisperCode(language)], {
       timeout: c.transcribeTimeoutSec * 1000, maxBuffer: 20 * 1024 * 1024,
       env: pythonEnv(),
@@ -68,7 +68,10 @@ export async function transcribe(file: string, work: string, language = "", name
       ...(result.gaps ?? []).map(g => ({ kind: "missing" as const, ...g, note: "This passage could not be transcribed, even when tried again. It has no captions" })),
       ...(result.retried ?? []).filter(r => r.language !== result.language).map(r => ({ kind: "language" as const, start: r.start, end: r.end, note: `Only readable as another language (${r.language})` })),
     ];
-    const segments = result.segments.filter(s => s.text && s.end > s.start).map(s => {
+    // Times of a section count from its start; everything stored counts from the start of the recording.
+    const from = section?.[0] ?? 0, later = <T extends { start: number; end: number }>(x: T): T => ({ ...x, start: x.start + from, end: x.end + from });
+    warnings.forEach((w, i) => warnings[i] = later(w));
+    const segments = result.segments.map(s => ({ ...later(s), words: s.words.map(later) })).filter(s => s.text && s.end > s.start).map(s => {
       const named = spellNames(s.words, names), spelled = spellEnglish(named.words);
       if (!named.fixes.length && !spelled.fixes.length) return s;
       fixes.push(...named.fixes, ...spelled.fixes);

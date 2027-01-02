@@ -1,4 +1,7 @@
 /** Analysis, planning and preview run one at a time through the shared job queue. */
+import { spoken } from "./languages.ts";
+import { clock } from "./transcript-check.ts";
+import { replaceTranscript, spliced } from "./transcript-edit.ts";
 import { scriptFor, whisperCode } from "./languages.ts";
 import { applyStyle, recall } from "./memory.ts";
 import type { Recall } from "./recall.ts";
@@ -29,17 +32,17 @@ import { mediaPath, projectDir, renderPlan } from "./render.ts";
 import { owned } from "./service.ts";
 import { ENGLISH_ONLY, reliability, TRANSCRIBER, transcribe, transcriptionProblem, vocabularyFor } from "./transcribe.ts";
 import type { Database } from "../types.ts";
-import type { AiReport, EditJob, EditJobKind, EditMedia, EditPlan, MediaAnalysis, PlanBody } from "./types.ts";
+import type { AiReport, EditJob, EditJobKind, EditMedia, EditPlan, EditProject, MediaAnalysis, PlanBody } from "./types.ts";
 
 const MAX_ATTEMPTS = 2, QUEUE = "edit";
 const active = (j: EditJob) => j.status === "queued" || j.status === "running";
 
-export interface JobInput { planVersion?: number; feedback?: string; key?: string; timeline?: boolean; sharp?: boolean }
+export interface JobInput { planVersion?: number; feedback?: string; key?: string; timeline?: boolean; sharp?: boolean; section?: EditJob["section"] }
 export const sheetFile = (j: Pick<EditJob, "id" | "projectId">, n: number) => path.join(projectDir(j.projectId), "previews", `${path.basename(j.id)}.sheet${n}.jpg`);
 const output = (j: EditJob) => path.join(projectDir(j.projectId), `${j.kind}s`, j.file ?? "");
 
 export async function startJob(who: Principal, projectId: string, kind: EditJobKind, input: number | JobInput = {}): Promise<EditJob> {
-  const { planVersion, feedback, key, timeline, sharp } = typeof input === "number" ? { planVersion: input } as JobInput : input;
+  const { planVersion, feedback, key, timeline, sharp, section } = typeof input === "number" ? { planVersion: input } as JobInput : input;
   await reconcileEdits();
   const job = await repo.update(db => {
     owned(db, who, projectId);
@@ -51,6 +54,15 @@ export async function startJob(who: Principal, projectId: string, kind: EditJobK
     if (kind === "analyze") {
       const problem = transcriptionProblem(db.editProjects.find(p => p.id === projectId)!.language);
       if (problem.startsWith(ENGLISH_ONLY)) throw new AppError(`${problem}. Nothing was analysed.`, 409);
+      if (section) {
+        const m = raw.find(x => x.id === section.media);
+        if (!m || !db.editAnalyses.some(a => a.mediaId === m.id)) throw new AppError("Analyse that footage first", 409);
+        if (!(section.from >= 0 && section.to - section.from >= 0.5 && section.to <= m.probe.duration + 0.05)) throw new AppError("Choose a stretch of at least half a second inside the recording");
+        if (section.language && !spoken(section.language)) throw new AppError("Unknown language");
+        const why = transcriptionProblem(section.language ?? db.editProjects.find(p => p.id === projectId)!.language);
+        if (why) throw new AppError(why, 409);
+        if (db.editJobs.some(j => j.projectId === projectId && j.kind === "analyze" && active(j))) throw new AppError("The footage is already being transcribed. Wait for it or cancel it first.", 409);
+      }
     }
     if (kind === "plan" && raw.some(m => !db.editAnalyses.some(a => a.mediaId === m.id))) throw new AppError("Analyse the footage first", 409);
     const needsPlan = kind === "preview" || kind === "export" || kind === "revise" || kind === "compose";
@@ -74,7 +86,7 @@ export async function startJob(who: Principal, projectId: string, kind: EditJobK
     const done = kind === "preview" || kind === "export" ? same.find(j => j.status === "completed" && j.file && existsSync(output(j))) : undefined;
     if (done) return done;
     if (db.editJobs.filter(active).length >= 5) throw new AppError("The queue is full. Wait for a job to finish.", 429);
-    const j: EditJob = { id: newId(), projectId, kind, status: "queued", createdAt: now(), attempts: 0, progress: "Waiting", planVersion, baseVersion: kind === "revise" ? planVersion : kind === "compose" || kind === "plan" ? latestVersion(db, projectId) : undefined, feedback: text, key, ...(timeline ? { timeline } : {}), ...(sharp ? { sharp: true as const } : {}) };
+    const j: EditJob = { id: newId(), projectId, kind, status: "queued", createdAt: now(), attempts: 0, progress: "Waiting", planVersion, baseVersion: kind === "revise" ? planVersion : kind === "compose" || kind === "plan" ? latestVersion(db, projectId) : undefined, feedback: text, key, ...(timeline ? { timeline } : {}), ...(sharp ? { sharp: true as const } : {}), ...(section ? { section } : {}) };
     db.editJobs.push(j);
     return j;
   });
@@ -180,6 +192,8 @@ const speech = async (m: EditMedia, silences: [number, number][], work: string, 
 export function speechStale(a: MediaAnalysis, { language, names }: Hearing): boolean {
   const t = a.transcript;
   if (transcriptionProblem(language) || t.status === "no-audio") return false;
+  // Words a person corrected are only heard again when another language is chosen.
+  if (t.edited) return whisperCode(t.language) !== whisperCode(language);
   return t.status === "unavailable" || t.status === "failed" || whisperCode(t.language) !== whisperCode(language) || (t.vocabulary ?? "") !== names.join(", ")
     || (!!t.model && t.model !== config().edit.transcribeModel) || t.version !== TRANSCRIBER;
 }
@@ -208,6 +222,7 @@ async function runAnalysis(job: EditJob, note: (t: string) => Promise<unknown>) 
   const project = db.editProjects.find(p => p.id === job.projectId)!;
   const mine = new Set(db.editProjects.filter(p => p.ownerId === project.ownerId).map(p => p.id));
   const hearing: Hearing = { language: project.language ?? "", names: vocabularyFor(project) };
+  if (job.section) return runSection(job, job.section, project, note);
   // B-roll is only shown, never cut up or transcribed, so it needs no analysis.
   for (const m of db.editMedia.filter(x => x.projectId === job.projectId && (x.role === "raw" || x.role === "reference"))) {
     let result = db.editAnalyses.find(a => a.mediaId === m.id);
@@ -225,14 +240,20 @@ async function runAnalysis(job: EditJob, note: (t: string) => Promise<unknown>) 
           copyFileSync(from, path.join(projectDir(m.projectId), "frames", file));
           return [{ t: f.t, file }];
         });
-        result = { ...twin, id: m.id, projectId: m.projectId, mediaId: m.id, frames };
+        const { earlier: _e, later: _l, revision: _r, unapplied: _u, ...theirs } = twin;
+        result = { ...theirs, id: m.id, projectId: m.projectId, mediaId: m.id, frames };
       }
     }
     if (!result) result = await analyzeMedia(m, note, hearing);
     else if (!usable(result)) result = await refresh(m, result, note, hearing);
     // The words a new hearing replaces are kept, so that it can be compared with or gone back to.
-    const was = db.editAnalyses.find(a => a.mediaId === m.id), replaced = was && was.transcript !== result.transcript && was.transcript.segments.length ? [was.transcript] : [];
-    const analysis = replaced.length ? { ...result, earlier: [...replaced, ...(was!.earlier ?? [])].slice(0, 3) } : result;
+    const was = db.editAnalyses.find(a => a.mediaId === m.id);
+    let analysis = result;
+    if (was && was.transcript !== result.transcript && was.transcript.segments.length) {
+      const next: MediaAnalysis = { ...result, transcript: was.transcript, earlier: was.earlier, later: was.later, revision: was.revision, unapplied: was.unapplied };
+      replaceTranscript(next, result.transcript, "Transcribed again");
+      analysis = next;
+    }
     await repo.update(d => {
       held(d, job); // stopping the speech model looks like a failure to the code that waits for it
       d.editAnalyses = [...d.editAnalyses.filter(a => a.mediaId !== m.id), analysis];
@@ -240,6 +261,26 @@ async function runAnalysis(job: EditJob, note: (t: string) => Promise<unknown>) 
       if (ref) Object.assign(ref, { status: "usable", ...fromAnalysis(m, analysis) });
     });
   }
+}
+
+/** Hears one stretch again, with a second of what surrounds it, and puts only that stretch into the transcript. */
+async function runSection(job: EditJob, { media, from, to, language }: NonNullable<EditJob["section"]>, project: EditProject, note: (t: string) => Promise<unknown>) {
+  const db = await repo.read(), m = db.editMedia.find(x => x.id === media && x.projectId === job.projectId)!, a = db.editAnalyses.find(x => x.mediaId === media)!;
+  const work = path.join(projectDir(m.projectId), "work", `section-${path.basename(job.id)}`);
+  mkdirSync(work, { recursive: true });
+  try {
+    await note(`Transcribing ${clock(from)} to ${clock(to)}`);
+    const heard = await transcribe(mediaPath(m), work, language ?? project.language ?? "", vocabularyFor(project), [Math.max(0, from - 1), Math.min(m.probe.duration, to + 1)]);
+    if (heard.status !== "done") throw new AppError(heard.detail, 502);
+    const checked = reliability(heard, [...a.silences, [0, Math.max(0, from - 1)], [Math.min(m.probe.duration, to + 1), m.probe.duration]], m.probe.duration);
+    if (!checked.segments.some(s => s.words.some(w => (w.start + w.end) / 2 >= from && (w.start + w.end) / 2 < to))) throw new AppError("No words were heard in that stretch, so the transcript was left as it was.", 422);
+    await repo.update(d => {
+      held(d, job);
+      const next = { ...d.editAnalyses.find(x => x.mediaId === media)! };
+      replaceTranscript(next, spliced(next.transcript, checked, from, to), `Transcribed ${clock(from)} to ${clock(to)} again`);
+      d.editAnalyses = d.editAnalyses.map(x => x.mediaId === media ? next : x);
+    });
+  } finally { rmSync(work, { recursive: true, force: true }); }
 }
 
 async function runPlan(job: EditJob, note: (t: string) => Promise<unknown>) {

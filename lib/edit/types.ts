@@ -28,6 +28,8 @@ export interface Word { start: number; end: number; word: string; p?: number } /
 /** Something about a transcript that a person should check before relying on it. */
 export interface TranscriptWarning { kind: "missing" | "no-words" | "unsure" | "timing" | "language"; start: number; end: number; note: string }
 export interface Transcript {
+  edited?: true; // corrected by a person: not heard again unless asked
+  note?: string; at?: string; // what made this wording, and when
   heard?: string; // the language it was decoded in
   warnings?: TranscriptWarning[];
   status: "done" | "unavailable" | "failed" | "no-audio" | "unreliable"; detail: string; model?: string; version?: number; language?: string;
@@ -36,7 +38,10 @@ export interface Transcript {
   segments: { start: number; end: number; text: string; words: Word[]; logprob?: number }[];
 }
 export interface MediaAnalysis {
-  earlier?: Transcript[]; // transcripts that a later hearing replaced, newest first
+  earlier?: Transcript[]; // wordings this one replaced, newest first
+  later?: Transcript[]; // what Undo took back
+  revision?: number; // counts changes, so that two people cannot overwrite each other
+  unapplied?: [number, number]; // stretch of the recording where the captions may still say the old words
   id: string; projectId: string; mediaId: string; sha256: string; createdAt: string;
   scenes: number[]; silences: [number, number][]; fades: number;
   frames: { t: number; file: string }[]; transcript: Transcript;
@@ -200,6 +205,7 @@ export interface EditJob {
   sharp?: true; // a preview in full size
   key?: string; feedback?: string; baseVersion?: number; ms?: number; estimatedCostUsd?: number;
   timeline?: boolean; // after analysing, lay out a first timeline by rules when there is none
+  section?: { media: string; from: number; to: number; language?: string }; // only this stretch is transcribed again
   worker?: string; beatAt?: string; // which running copy of the app has it, and when that last said so
   lease?: string; // names one run of the job: a run that was replaced can no longer write
 }

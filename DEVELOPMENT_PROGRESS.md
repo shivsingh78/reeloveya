@@ -27,6 +27,25 @@ Roadmap to an installable Windows video editor. Branch `feat/professional-ai-stu
 | 8 | IMG_7417 against version 22, then other real videos | Not started |
 | 9 | New Windows installer | Not started |
 
+## Pending work and standing rules (2027-01-02)
+Order set by the owner. Detail is in `docs/AGENT-ARCHITECTURE.md` (phases approved by the owner, per the session that wrote it; phase 1
+first) and `docs/STUDIO-UPGRADE.md`.
+
+1. Transcription brief: A language change (`0cbe5b4`), B reliability (`d791dc0`), D reanalysis check (`8ec8ed6`), C transcript editor (committed;
+   see below). E image generation is not started: providers and stand-ins first; approval before any paid call or model download.
+2. Architecture roadmap: renderer security (the filmed page has no content security policy; reported, not yet verified here), playback
+   freeze, whole-caption-style cache key that re-renders every clip, persistent creative context, `create_video_draft`, session permissions
+   inside the app, custom graphics in a sandbox, batch operations, review and bounded revision, benchmark against the current workflow.
+3. Style DNA: per-client reference library (8-10 authorised reels, 2 kept back to validate), analysis with confidence and evidence,
+   cross-reference patterns, reviewed and versioned profile, used by manual, MCP and AI Director alike, learning from approved feedback
+   with reset and delete, isolation between clients, nothing copied from references.
+4. Then resume graphics: rework the 24, style packs, 40 or more templates, placement, effect browser, director, IMG_7417 benchmark.
+5. Speech-aware removal of footage (cuts can still fall inside a word), zoom continuity.
+
+Rules: local only; no push, deploy, paid request, large download or real-data migration without approval; keep security protections;
+one implementation session, others read-only; one heavy job at a time. The dev server on port 3100 may be stopped and restarted with
+its own settings for tests and analysis. `desktop/test-windows.mjs` has an unexplained one-line change: keep it out of commits.
+
 ### Step 1: workspace and timeline
 - One window instead of a long page: library, effects, scenes and style on the left, the picture in the middle, assistant,
   properties and review on the right, the timeline below. Panels are resized and remembered. Tabs for open projects, fullscreen.
@@ -96,6 +115,23 @@ A sheet of all of them is in `docs/motion-graphics.png`, made with sample words.
 
 Not checked: Hindi or very long text in the graphics, 16:9 and 1:1, real footage, and nobody has judged how they look in motion.
 The next work on them is in `docs/STUDIO-UPGRADE.md`.
+
+### Transcript editor (phase C)
+A "Transcript" tab in the editor: click a word to play from there; correct, delete or add words; edit a line; set a word's start and end
+between its neighbours; search and replace; doubtful words underlined and warnings listed; transcribe one stretch again (can be
+cancelled); undo, redo and up to 15 earlier wordings. Corrections update only the affected words in the captions of a new version, and
+move no clip. A transcript corrected by hand is not heard again unless another language is chosen. Common English business words now read
+as English in Roman letters. Manual only: AI apps have `captions_from_transcript` but cannot edit the transcript.
+
+Checked: 221 unit tests; every browser suite (manual editor 47, with the new transcript steps); 32 stored versions unchanged, picture and
+sound included. With the real speech model on copies of `89ad63fb` and `6edcaf70`: word and timing edits, search and replace, undo and
+redo, cancelling mid-run (transcript untouched), and hearing 19.7-30.8 s again (27-71 s; words outside unchanged; no clip moved). That run
+found that a text correction was rounding the word's times; fixed. Click-to-seek was checked in the browser with the stand-in model.
+
+Limits: a correction that makes a caption line too long splits it, and transcript Undo restores the words but leaves two lines (the
+editor's own Undo restores the line). Transcripts heard before the timing repair keep zero-length words (2 and 17 in those projects) until
+"Transcribe again" or a section is heard again. Spelling and word accuracy have not been judged by a person. Caption translation is not
+built.
 
 ### Safe reanalysis, checked on copies of two real projects (phase D)
 Language set to Hinglish, transcribed again, captions taken from the new words, then undone, on scratch copies of `6edcaf70` and

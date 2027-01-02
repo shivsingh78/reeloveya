@@ -198,6 +198,27 @@ try {
   check(await version() === count && JSON.stringify(await clipsNow()) === JSON.stringify(cuts), "transcribed again without a new upload; the timeline is as it was");
   await page.getByRole("button", { name: "Devanagari", exact: true }).waitFor();
   await page.screenshot({ path: `${shots}/language.png` });
+  // The transcript editor: click a word to go there, correct it, search and replace, undo.
+  await page.getByRole("tab", { name: "Transcript" }).click();
+  const list = page.getByRole("list", { name: "Transcript" }), playhead = () => page.locator('input[type="range"]').first().inputValue();
+  await list.getByRole("button", { name: "payment", exact: true }).click();
+  const there = Number(await playhead());
+  check(there > 3 && (await page.getByLabel("Word", { exact: true }).inputValue()) === "payment", "clicking a word goes to it and opens it", String(there));
+  const before = await version();
+  await page.getByLabel("Word", { exact: true }).fill("billing"); await page.getByRole("button", { name: "Save word" }).click();
+  await list.getByRole("button", { name: "billing", exact: true }).waitFor({ timeout: 20000 });
+  const captioned = async () => (await head()).clips.flatMap(c => c.captions.map(q => q.text)).join(" ");
+  await until(async () => /billing/.test(await captioned()), 40);
+  check(await version() === before + 1 && JSON.stringify(await clipsNow()) === JSON.stringify(cuts), "the corrected word is in the captions and no clip moved");
+  await page.getByLabel("Search transcript").fill("billing");
+  await page.getByLabel("Replace with").fill("payment"); await page.getByRole("button", { name: "Replace all" }).click();
+  await list.getByRole("button", { name: "billing", exact: true }).waitFor({ state: "detached", timeout: 20000 });
+  await page.getByLabel("Search transcript").fill("");
+  await page.getByRole("button", { name: "Undo transcript" }).click();
+  await list.getByRole("button", { name: "billing", exact: true }).waitFor({ timeout: 20000 });
+  await until(async () => /billing/.test(await captioned()), 40);
+  check(true, "search and replace, then undo, reach the captions");
+  await page.screenshot({ path: `${shots}/transcript.png` });
   const other = await browser.newContext(); await login(other, "b@test.local");
   const p = await head(), still = `${api}/frame?v=${p.version}&clip=${p.clips[0].id}&t=1`;
   check((await context.request.get(still)).ok() && (await other.request.get(still)).status() === 404 && (await other.request.get(`${api}/proxy?media=${p.sources[0]}`)).status() === 404 && (await fetch(still)).status === 401 && (await fetch(`${base}/api/edit/overlay`)).status === 401, "stills are private");

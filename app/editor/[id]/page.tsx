@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, api, Badge, Label, Loading, Title } from "@/components/ui";
 import { useLive } from "@/components/live";
+import { TranscriptPanel } from "@/components/editor/transcript";
 import { LanguagePanel } from "@/components/editor/language";
 import { Editor } from "@/components/editor/editor";
 import { SceneSheet } from "@/components/editor/scenes-sheet";
@@ -469,8 +470,11 @@ export default function Workspace() {
       words={wordTimes} middle={views} review={review} settings={language(true)}
       title={<><Link href="/editor" aria-label="All projects" className="tool"><ArrowLeft size={16} /></Link><h1 className="max-w-56 truncate text-[15px] font-semibold" title={data.project.name}>{data.project.name}</h1>{status}</>}
       notices={<div className="max-h-[40vh] overflow-y-auto empty:hidden">{msg && <div className="px-3 pt-2"><Alert>{msg}</Alert></div>}{(notice || working || flow.status === "paused" || flow.error || byRules) && <div className="notices px-3 pt-2">{footageMessages}</div>}</div>}
-      left={here => [
+      left={(here, edited) => [
         { id: "media", label: "Media", body: <Library url={base} media={data.media} here={here} rights={rights} onRights={setRights} limits={data.limits} busy={pending} uploading={upload} onFiles={(files, role) => void bring(files, role)} onAsk={text => void change(text)} /> },
+        { id: "transcript", label: "Transcript", body: <TranscriptPanel plan={edited} sources={data.analyses.filter(a => raw.some(m => m.id === a.mediaId)).map(a => ({ ...a, name: assetName(a.mediaId) }))} time={here.time} seek={here.seek} busy={!ready || pending}
+          change={body => act(async () => { const r = await api<{ captions?: string }>(`${base}/transcript`, { method: "POST", body }); if (r.captions) throw new Error(r.captions); })}
+          again={section => void act(() => api(`${base}/analyze`, { method: "POST", body: { section } }))} /> },
         { id: "effects", label: "Effects", body: <Effects media={data.media} plan={plan} here={here} /> },
         { id: "scenes", label: "Scenes", body: <div className="p-3">{storyboard(here)}</div> },
         { id: "style", label: "Style", body: <div className="space-y-4 p-3">{styleAndFacts}</div> },

@@ -110,7 +110,9 @@ function translate(o: Operation, body: PlanBody, sources: Source[], media: EditM
       return [{ op: "captions", ...given } as Op];
     }
     case "caption_script": return [{ op: "captionScript", script: o.script }];
-    case "captions_from_transcript": return [{ op: "recaption", script: scriptFor(project) }];
+    case "captions_from_transcript": return o.from !== undefined && o.to !== undefined
+      ? [{ op: "recaptionSpan", mediaId: o.media ?? body.clips[0].mediaId, from: o.from, to: o.to, script: scriptFor(project) }]
+      : [{ op: "recaption", script: scriptFor(project) }];
     case "caption_text": return [{ op: "captionText", from: o.from, to: o.to }];
     case "graphic": { const c = one(o.clip); return [{ op: "scene", clip: c.id, spec: graphic(o, c, assets, said(), project, own) }]; }
     case "caption_edit": return [{ op: "captionEdit", clip: one(o.clip).id, line: o.line, text: o.text === undefined ? undefined : written(o.text), start: o.start, end: o.end }];
