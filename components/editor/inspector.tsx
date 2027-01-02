@@ -76,6 +76,12 @@ function GraphicFields({ e, media, off, set, release }: { e: Element; media: Omi
         {items.length < t.items![1] && <button type="button" className="btn" disabled={off} onClick={() => put({ items: [...items, { text: "New line", ...(t.numbers ? { value: 1 } : {}) }] })}>Add a line</button>}</div>}
       {uses("pictures") && <Choice label="Picture" value={f.pictures?.[0] ?? ""} options={[...(must("pictures") && f.pictures?.length ? [] : [["", stills.length ? "None" : "Import a picture first"] as [string, string]]), ...stills.map(m => [m.id, m.name] as [string, string])]} disabled={off || !stills.length} set={v => put({ pictures: v ? [v] : undefined })} />}
     </Group>
+    <Group title="How it moves">
+      <Range label="Speed" value={e.motion?.speed ?? 1} min={0.5} max={2} step={0.1} show={v => `${v.toFixed(1)}×`} disabled={off} set={speed => set({ motion: { ...e.motion, speed } })} />
+      <Range label="Strength of movement" value={e.motion?.intensity ?? 1} min={0} max={2} step={0.1} disabled={off} set={intensity => set({ motion: { ...e.motion, intensity } })} />
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!e.motion?.spring} disabled={off} onChange={x => set({ motion: { ...e.motion, spring: x.target.checked } })} />Springs into place</label>
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!e.motion?.exit} disabled={off} onChange={x => set({ motion: { ...e.motion, exit: x.target.checked } })} />Leaves again, part by part</label>
+    </Group>
     <Group title="Look"><div className="grid grid-cols-2 gap-2">
       <Choice label="Font" value={e.font ?? "poppins"} options={Object.entries(FONT_NAMES) as [FontName, string][]} disabled={off} set={font => set({ font })} />
       <Colour label="Accent" value={e.accent} standard={t.look?.accent ?? "#7c5cff"} disabled={off} set={v => set({ accent: v ?? t.look?.accent ?? "#7c5cff" })} />

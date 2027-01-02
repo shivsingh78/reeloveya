@@ -2,7 +2,7 @@
  *  Times are seconds in the original footage, so they stay true however much has been cut before them. */
 import { z } from "zod";
 import { GRAPHIC_IDS, GRAPHICS } from "../edit/templates.ts";
-import { easeSchema, fieldsSchema, moveSchema, revealSchema } from "../edit/motion-schema.ts";
+import { easeSchema, fieldsSchema, motionStyleSchema, moveSchema, revealSchema } from "../edit/motion-schema.ts";
 import { LAYOUTS, TEMPLATES } from "../edit/types.ts";
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,40}$/);
@@ -22,7 +22,7 @@ const look = {
 /** What each motion graphic takes, in one line for an AI app. */
 export const GRAPHIC_LIST = Object.entries(GRAPHICS).map(([id, t]) => `${id}: ${t.what}. ${[...t.needs, ...(t.may ?? []).map(f => `${f}?`)].map(f => f.startsWith("items") && t.items ? `${f} ${t.items.join("-")}${t.numbers ? " with value" : ""}` : f).join(", ")}`).join("; ");
 const graphic = {
-  fields: fieldsSchema.extend({ pictures: z.array(z.string().min(1).max(120)).max(4).optional().describe("Names of uploaded pictures") }).optional().describe("Motion graphics: what it says. Replaces all earlier fields"), accent: colour.optional().describe("Motion graphics: the second colour"),
+  fields: fieldsSchema.extend({ pictures: z.array(z.string().min(1).max(120)).max(4).optional().describe("Names of uploaded pictures") }).optional().describe("Motion graphics: what it says. Replaces all earlier fields"), accent: colour.optional().describe("Motion graphics: the second colour"), motion: motionStyleSchema.optional().describe("Motion graphics: speed and intensity (1 is as designed), spring, and exit to leave again part by part. Replaces earlier motion settings"),
 };
 const media = {
   from: at.optional().describe("Videos and sounds: the second of their own file at which they begin"), volume: z.number().min(0).max(2).optional().describe("Videos and sounds: 1 is as loud as the speech. A video is silent unless given one"),

@@ -70,6 +70,8 @@ export interface SceneSpec {
   /** Set by hand. dx and dy move a floating graphic, as shares of the frame. */
   hidden?: true; dx?: number; dy?: number; scale?: number; opacity?: number;
 }
+/** How a motion graphic moves: its speed, how far parts travel, whether they spring, and whether they leave again. */
+export interface MotionStyle { speed?: number; intensity?: number; spring?: boolean; exit?: boolean }
 /** What a motion graphic shows. Pictures are ids of uploaded files. */
 export interface Fields { title?: string; subtitle?: string; value?: number; of?: number; unit?: string; items?: { text: string; value?: number }[]; pictures?: string[] }
 /** How a position is reached from the one before it: a name, or the two handles of a cubic Bezier curve. */
@@ -101,7 +103,7 @@ export interface Element {
   x: number; y: number; width: number; rotation?: number; opacity?: number; under?: true; hidden?: true;
   text?: string; font?: FontName; size?: number; color?: string; background?: string; align?: "left" | "center" | "right";
   /** A motion graphic: which one, what it says and its second colour. */
-  template?: string; fields?: Fields; accent?: string;
+  template?: string; fields?: Fields; accent?: string; motion?: MotionStyle;
   asset?: string; crop?: { x: number; y: number; w: number; h: number };
   moves?: { at: number; x: number; y: number; scale: number; rotation?: number; opacity?: number; ease?: Ease }[]; // seconds from its start
   enter?: Reveal; exit?: Reveal;

@@ -3,11 +3,11 @@
  *  page except escaped words, checked numbers and checked colours. */
 import { esc } from "../render/composition.ts";
 import { CURVES, type Curve } from "./motion.ts";
-import type { Fields } from "./types.ts";
+import type { Fields, MotionStyle } from "./types.ts";
 
 type Part = Record<string, number | string>;
 /** From one state to another, in seconds from the start of the layer. Before and after it the two states stand. */
-export interface Turn { part: string; from: Part; to: Part; at: number; takes: number; curve?: Curve }
+export interface Turn { part: string; from: Part; to: Part; at: number; takes: number; curve?: Curve; /** rolled or typed: a movement that is not undone on the way out */ stays?: true }
 interface Pictured { src: string; width: number; height: number }
 export interface Ask { f: Fields; seconds: number; look: { color: string; accent: string; background: string }; pictures: (Pictured | undefined)[]; brand?: string; /** letter size in em that lets a text fit: width in em, most lines */ fit: (text: string, base: number, width: number, lines?: number) => number }
 export interface Drawn { html: string; turns: Turn[] }
@@ -39,7 +39,7 @@ function rolling(n: number, unit: string, at: number, takes: number, part = "d")
   const html = [...text].map(c => {
     if (!/\d/.test(c)) return span("", c);
     const i = k++, rows = 10 + Number(c), name = `${part}${i}`;
-    turns.push({ part: name, from: { yPercent: 0 }, to: { yPercent: (-100 * rows) / (rows + 1) }, at: at + i * 0.06, takes, curve: [0.2, 0.7, 0.1, 1] });
+    turns.push({ part: name, from: { yPercent: 0 }, to: { yPercent: (-100 * rows) / (rows + 1) }, at: at + i * 0.06, takes, curve: [0.2, 0.7, 0.1, 1], stays: true });
     return `<span style="display:inline-block;position:relative;height:1.1em;overflow:hidden;vertical-align:top;line-height:1.1em"><span style="visibility:hidden">${c}</span><span data-p="${name}" style="display:block;position:absolute;left:0;top:0;width:100%;text-align:center">${Array.from({ length: rows + 1 }, (_, r) => `<span style="display:block;height:1.1em;line-height:1.1em">${r % 10}</span>`).join("")}</span></span>`;
   }).join("");
   const before = /^[₹$€£+]/.test(unit) ? esc(unit) : "", after = before ? "" : esc(unit);
@@ -65,7 +65,7 @@ export const GRAPHICS: Record<string, Template> = {
   typed: { name: "Typed line", group: "Words", what: "A sentence that is typed letter by letter", needs: ["title"], seconds: 3.5, width: 0.84, y: 0.3, look: { background: INK, color: PAPER, accent: MINT }, sample: { title: "How do I get more repeat customers?" },
     draw: ({ f, seconds, look, fit }) => { const c = [...f.title!], s = fit(f.title!, 1.7, 16.5, 3), step = Math.min(0.06, (seconds * 0.65) / c.length); let n = 0;
       return { html: box(card(look.background, `padding:1.1em 1.3em;font-size:1em`), box(`font-size:${s}em;font-weight:700;line-height:1.35`, words(f.title!).map(w => `<span style="display:inline-block;white-space:nowrap">${[...w].map(x => `<span data-p="c${n++}" style="opacity:0">${esc(x)}</span>`).join("")}</span>`).join(" ") + span(`width:.5em;height:1em;background:${look.accent};vertical-align:-.12em;margin-left:.1em`, "", "u"))),
-        turns: [...Array.from({ length: n }, (_, i): Turn => ({ part: `c${i}`, from: { opacity: 0 }, to: { opacity: 1 }, at: 0.15 + i * step, takes: 0.01 })), { part: "u", from: { opacity: 1 }, to: { opacity: 0 }, at: 0.15 + n * step + 0.5, takes: 0.01 }] }; } },
+        turns: [...Array.from({ length: n }, (_, i): Turn => ({ part: `c${i}`, from: { opacity: 0 }, to: { opacity: 1 }, at: 0.15 + i * step, takes: 0.01, stays: true })), { part: "u", from: { opacity: 1 }, to: { opacity: 0 }, at: 0.15 + n * step + 0.5, takes: 0.01 }] }; } },
   stack: { name: "Stacked bars", group: "Words", what: "Two to four short lines on bars that shoot in from both sides", needs: ["items"], items: [2, 4], seconds: 3, width: 0.86, y: 0.35, look: { background: VIOLET, accent: SUN, color: PAPER }, sample: { items: [{ text: "More orders" }, { text: "Less typing" }, { text: "Same phone" }] },
     draw: ({ f, seconds, look, fit }) => { const it = f.items!, s = Math.min(...it.map(x => fit(x.text, 2.5, 16, 1))), step = even(it.length, seconds, 0, 0.18);
       return { html: box("display:flex;flex-direction:column;gap:.45em", it.map((x, i) => { const last = i === it.length - 1, bg = last ? look.accent : look.background; return box(`align-self:${i % 2 ? "flex-end" : "flex-start"};background:${bg};color:${last ? readableOn(bg) : look.color};padding:.18em .55em;font-size:${s}em;font-weight:800;line-height:1.25;border-radius:.16em;box-shadow:0 .2em .7em #0004`, esc(x.text), `l${i}`); }).join("")), turns: it.map((_, i) => side(`l${i}`, i * step, i % 2 ? 9 : -9)) }; } },
@@ -136,6 +136,41 @@ export function graphicProblem(id: string, f: Fields): string | undefined {
   if (t.items && f.items?.length && (f.items.length < t.items[0] || f.items.length > t.items[1])) return `"${id}" takes ${t.items[0] === t.items[1] ? t.items[0] : `${t.items[0]} to ${t.items[1]}`} items`;
   if (t.numbers && f.items?.some(x => x.value === undefined)) return `every item of "${id}" needs a value`;
   return undefined;
+}
+
+const PLACE = ["x", "y", "scale", "rotation", "rotationY"], MOVED = [...PLACE, "xPercent", "yPercent"];
+const split = (v: number | string): [number, string] => [parseFloat(String(v)), String(v).replace(/^-?[\d.]+/, "")];
+/** A value `k` times as far from `to` as `from` is. */
+const along = (to: number | string, from: number | string, k: number) => { const [a, ua] = split(to), [b, ub] = split(from), unit = ub || ua, n = r1(a + (b - a) * k); return unit ? `${n}${unit}` : n; };
+
+/** The movements of a graphic as its layer asks for them: faster or slower, stronger or calmer, springing, and leaving again
+ *  one part after another. With nothing asked they are returned as they are, so what was made before does not change. */
+export function styled(turns: Turn[], m: MotionStyle | undefined, seconds: number): Turn[] {
+  if (!m) return turns;
+  const speed = m.speed ?? 1, strong = m.intensity ?? 1;
+  // Slowed down, everything must still have happened before the layer ends.
+  const last = Math.max(0, ...turns.map(t => t.at + t.takes)), pace = speed < 1 ? Math.max(speed, Math.min(1, last / Math.max(0.1, seconds - 0.1))) : speed;
+  let out: Turn[] = turns.map(t => ({ ...t, at: r1(t.at / pace), takes: r1(t.takes / pace), from: strong === 1 || t.stays ? t.from : Object.fromEntries(Object.entries(t.from).map(([k, v]) => [k, PLACE.includes(k) && k in t.to ? along(t.to[k], v, strong) : v])) }));
+  if (m.spring) out = out.flatMap(t => {
+    const keys = Object.keys(t.to).filter(k => MOVED.includes(k) && t.from[k] !== t.to[k]);
+    if (!keys.length || t.stays || t.takes < 0.2) return [t];
+    // Past the place, a little back, and there.
+    const past = (k: number) => Object.fromEntries(Object.entries(t.to).map(([key, v]) => [key, keys.includes(key) ? along(v, t.from[key], -k) : v]));
+    const a = r1(t.takes * 0.55), b = r1(t.takes * 0.25);
+    return [{ ...t, to: past(0.1), takes: a, curve: CURVES.out }, { ...t, from: past(0.1), to: past(-0.03), at: r1(t.at + a), takes: b, curve: CURVES.inOut }, { ...t, from: past(-0.03), at: r1(t.at + a + b), takes: r1(t.takes - a - b), curve: CURVES.inOut }];
+  });
+  if (!m.exit) return out;
+  const first = new Map<string, { from: number | string; to: number | string; part: string; key: string; at: number }>();
+  for (const t of out) for (const key of Object.keys(t.to)) { if (t.stays) continue; const id = `${t.part}|${key}`, was = first.get(id); if (was) was.to = t.to[key]; else first.set(id, { from: t.from[key], to: t.to[key], part: t.part, key, at: t.at }); }
+  // Only what came is taken away again: what faded in, grew, was drawn or moved into place. What faded out stays gone.
+  const leaving = [...first.values()].filter(v => v.from !== v.to && (v.key === "opacity" || v.key.startsWith("scale") && v.key !== "scale" ? Number(v.from) === 0 : v.key === "strokeDashoffset" ? Number(v.from) === 1 : true));
+  const parts = [...new Set(leaving.map(v => v.part))].reverse(), whole = Math.min(0.55, seconds * 0.3) / pace, takes = r1(whole * 0.6), step = parts.length > 1 ? Math.min(0.08, (whole - takes) / (parts.length - 1)) : 0, begin = seconds - whole;
+  for (const [i, part] of parts.entries()) {
+    const mine = leaving.filter(v => v.part === part), from = Object.fromEntries(mine.map(v => [v.key, v.to])), to = Object.fromEntries(mine.map(v => [v.key, v.from]));
+    out.push({ part, from, to, at: r1(begin + i * step), takes, curve: CURVES.in });
+  }
+  out.push({ part: "all", from: { opacity: 1 }, to: { opacity: 0 }, at: r1(seconds - takes * 0.6), takes: r1(takes * 0.6 - 0.04), curve: CURVES.linear }); // what never moved goes too
+  return out;
 }
 
 /** A graphic as it looks once it has arrived, without a script: for the gallery. Made only from the samples above. */

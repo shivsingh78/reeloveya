@@ -97,6 +97,18 @@ A sheet of all of them is in `docs/motion-graphics.png`, made with sample words.
 Not checked: Hindi or very long text in the graphics, 16:9 and 1:1, real footage, and nobody has judged how they look in motion.
 The next work on them is in `docs/STUDIO-UPGRADE.md`.
 
+### Graphics upgrade, phase B, first part: how a graphic moves
+Each graphic layer may set speed (0.5 to 2), strength of movement (0 to 2), a spring, and leaving again part by part. Set in Properties
+or through MCP (`motion`). With nothing set, a graphic is drawn exactly as before.
+
+| Check | Result |
+|---|---|
+| Unit | 205 of 205; all 24 graphics leave with no words left, and look the same across a cut and in any order |
+| Browser | 340 checks in eleven suites; exported video against canvas while springing in, resting and leaving (at most 0.43% of blocks differ) |
+| Providers, old projects | 17 of 17 with stand-ins; all 32 stored versions identical |
+
+Still to do in this phase: typography, depth and layout of the 24 themselves.
+
 ### Windows build 0.1.0 (from `625f26d`)
 - `C:\ReeloveyaBuild\release\Reeloveya-Setup-0.1.0.exe`, 384,809,936 bytes, SHA-256
   `d32523adf72d1e42f10c632ac8a18f52078860c3304a0cdd775de886014fbe9c`.

@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
-const { GRAPHICS, GRAPHIC_IDS, graphicProblem, grouped, poster, readableOn } = await import("../../lib/edit/templates");
+const { styled, GRAPHICS, GRAPHIC_IDS, graphicProblem, grouped, poster, readableOn } = await import("../../lib/edit/templates");
 const { sceneHtml } = await import("../../lib/edit/scene-markup");
 
 const size = { width: 540, height: 960 }, shots = process.env.SHOTS;
@@ -83,5 +83,30 @@ test("each one moves, comes to rest inside the frame with its words readable, an
     // The same graphic in one clip and divided in two shows the same at every moment.
     see = await open(e, e.seconds + 0.5);
     for (const t of moments) assert.equal((await see(t)).seen, first[t], `${id} at ${t} is different when a cut runs through it`);
+  }
+});
+
+test("motion settings: nothing asked changes nothing; speed, spring and a staggered exit act on every graphic", { timeout: 120_000 }, async () => {
+  const turns: any[] = [{ part: "a", from: { y: "2em", opacity: 0 }, to: { y: "0em", opacity: 1 }, at: 0.4, takes: 0.4 }];
+  assert.equal(styled(turns, undefined, 3), turns);
+  assert.deepEqual([styled(turns, { speed: 2 }, 3)[0].at, styled(turns, { speed: 2 }, 3)[0].takes, styled(turns, { intensity: 0.5 }, 3)[0].from.y], [0.2, 0.2, "1em"]);
+  assert.equal(styled(turns, { spring: true }, 3).length, 3);
+  for (const id of GRAPHIC_IDS) {
+    const t = GRAPHICS[id], mid = Math.round(t.seconds * 0.7 * 30) / 30, end = (Math.round(t.seconds * 30) - 1) / 30;
+    let see = await open(element(id), t.seconds + 0.5);
+    const plain = (await see(mid)).seen, stayed = await see(end);
+    see = await open(element(id, { motion: { exit: true } }), t.seconds + 0.5);
+    const rest = await see(mid), gone = await see(end);
+    assert.ok(stayed.seen.length > 0, id);
+    assert.equal(rest.words.length, (await (await open(element(id), t.seconds + 0.5))(mid)).words.length, `${id}: an exit changes what is shown before it`);
+    assert.ok(plain.length > 0 && gone.words.length === 0, `${id}: words are left at the end: ${gone.words.map((w: any) => w[4])}`);
+    // Springing and faster: the same resting picture, and the same across a cut and out of order.
+    const e = element(id, { motion: { spring: true, speed: 1.5, exit: true } });
+    see = await open(e); const first: string[] = [];
+    const moments = [8, 38, 39, 66].map(f => f / 30);
+    for (const m of moments) first.push((await see(m)).seen);
+    for (const i of [2, 0, 3, 1]) assert.equal((await see(moments[i])).seen, first[i], `${id} springing depends on the order of asking`);
+    see = await open(e, e.seconds + 0.5);
+    for (const [i, m] of moments.entries()) assert.equal((await see(m)).seen, first[i], `${id} springing differs across a cut`);
   }
 });

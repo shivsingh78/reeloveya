@@ -1,7 +1,7 @@
 /** The pictures, captions and graphics laid over the speaker, as one HTML page. The renderer films it and the editor
  *  shows it, so both are the same by construction. Runs in a browser too: no files, no settings, nothing from Node. */
 import { esc, FONTS } from "../render/composition.ts";
-import { GRAPHICS } from "./templates.ts";
+import { GRAPHICS, styled } from "./templates.ts";
 import { CURVES, EASE_JS, curveOf, enterCurve, exitCurve, moveAt, pathOf, REVEALS, smear, type Curve } from "./motion.ts";
 import { FPS, frameCount, type Overlay } from "./timeline.ts";
 import type { Clip, Element, PlanBody, Reveal, SceneSpec } from "./types.ts";
@@ -98,7 +98,8 @@ export function sceneHtml(segments: Segment[], size: { width: number; height: nu
           // fit() knows units of the stage; a template thinks in twentieths of its width.
           made = t.draw({ f: e.fields ?? {}, seconds: e.seconds, look, brand: plan.brand, pictures: (e.fields?.pictures ?? []).map(id => pictures[id]), fit: (text, base, width, lines = 1) => Math.round(fit(text, base * 40, width * 40, lines) * 25) / 1000 });
           drawnGraphic = true;
-          inner = `<div class="made" style="font-size:${plain((e.width * U) / 20)}px;color:${look.color};font-family:${FAMILY[e.font ?? "poppins"]}">${made.html.replace(/data-p="(\w+)"/g, `id="p${n}-$1"`)}${t.mock ? `<div class="sample">Illustration</div>` : ""}</div>`;
+          const mark = t.mock ? `<div class="sample">Illustration</div>` : ""; // an invented screen says so for as long as it is seen
+          inner = `<div class="made" style="font-size:${plain((e.width * U) / 20)}px;color:${look.color};font-family:${FAMILY[e.font ?? "poppins"]}">${(e.motion?.exit ? `<div data-p="all">${made.html}${mark}</div>` : `${made.html}${mark}`).replace(/data-p="(\w+)"/g, `id="p${n}-$1"`)}</div>`;
         } else if (e.kind !== "text") {
           const w = windowOf(e, pic!), box = frameOf(e, e.width * U), edge = `${box.borderRadius ? `;border-radius:${box.borderRadius}` : ""}${box.boxShadow ? `;box-shadow:${box.boxShadow}` : ""}`, look = `style="position:absolute;width:${plain(100 / w.w)}%;height:${plain(100 / w.h)}%;left:${plain((-100 * w.x) / w.w)}%;top:${plain((-100 * w.y) / w.h)}%"`;
           inner = `<div style="position:relative;overflow:hidden;width:100%;aspect-ratio:${plain(w.w * pic!.width)}/${plain(w.h * pic!.height)}${edge}">${pic!.video ? `<video id="v${n}" muted playsinline src="${esc(pic!.src)}" data-start="${plain(t0 + from)}" data-duration="${plain(to - from)}" data-track-index="${n + 1}" ${look}></video>` : `<img alt=""${e.kind === "video" ? ' decoding="sync"' : ""} src="${esc(pic!.src)}" ${look}>`}</div>`;
@@ -131,9 +132,9 @@ export function sceneHtml(segments: Segment[], size: { width: number; height: nu
         }
         // The inner movements of a graphic. What is over before this clip, or comes after it, stands still in it.
         const begun = new Set<string>();
-        for (const u of made?.turns ?? []) {
+        for (const u of styled(made?.turns ?? [], e.motion, e.seconds)) {
           const sel = `#p${m}-${u.part}`, fresh = !begun.has(u.part), over = u.at + u.takes <= begin + 0.001;
-          if (!made!.html.includes(`data-p="${u.part}"`)) continue;
+          if (u.part !== "all" && !made!.html.includes(`data-p="${u.part}"`)) continue;
           begun.add(u.part);
           if (over) js.push(`gsap.set("${sel}",${JSON.stringify(u.to)});`);
           else if (u.at >= end - 0.001) { if (fresh) js.push(`gsap.set("${sel}",${JSON.stringify(u.from)});`); }

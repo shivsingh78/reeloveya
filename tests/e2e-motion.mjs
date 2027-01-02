@@ -152,6 +152,12 @@ try {
   await slider.fill("3"); await ready(); await page.screenshot({ path: `${shots}/graphics.png` });
   const box = page.locator(`[data-box="${e.id}"]`), was = e.x;
   await box.focus(); await change(() => page.keyboard.press("ArrowLeft")); check((await head()).elements.at(-1).x < was, "and it is moved on the canvas", JSON.stringify((await head()).elements.at(-1)));
+  // ---- how it moves, set by hand, and the finished file against the canvas while it springs in and leaves
+  await change(() => page.getByLabel("Springs into place").check()); await change(() => page.getByLabel("Leaves again, part by part").check());
+  e = (await head()).elements.at(-1); check(e.motion?.spring === true && e.motion.exit === true, "spring and exit are set in the properties", JSON.stringify(e.motion));
+  await page.addStyleTag({ content: "[data-box],[data-handle],[data-rotate]{visibility:hidden}" }); // the canvas's own outlines are not part of the picture
+  await render(); const moving = []; for (const t of [0.7, 0.95, 2.5, 4.15, 4.4]) { const both = await pair(Math.round(t * 30)); moving.push([t, differ(both)]); }
+  check(moving.every(m => m[1] < 1), "canvas and finished file agree while it springs in, rests and leaves", JSON.stringify(moving));
   // ---- through an AI app
   const add = async o => agent("apply_timeline_operations", { project_id: id, base_version: await version(), operations: [{ op: "layer_add", kind: "graphic", ...at(5), ...o }] });
   let r = await add({ template: "odometer", fields: { value: 987654 } }); check(r.status === 422 && /987654/.test(r.error), "an AI app cannot put an unsaid figure on screen", r.error);
