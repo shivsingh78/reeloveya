@@ -116,6 +116,12 @@ A sheet of all of them is in `docs/motion-graphics.png`, made with sample words.
 Not checked: Hindi or very long text in the graphics, 16:9 and 1:1, real footage, and nobody has judged how they look in motion.
 The next work on them is in `docs/STUDIO-UPGRADE.md`.
 
+### Filmed pages can no longer reach the network (architecture phase 1, first part)
+Confirmed: a page being filmed could call an address on this computer. Scene, caption and studio pages now carry a content policy
+(`lib/render/policy.ts`) that allows only their own folder. `tests/unit/film-policy.test.ts` shows a request getting out without it and
+none with it. All 24 graphics filmed with and without differ no more than two identical renders do (the renderer is not pixel-repeatable:
+up to about 60 of 864 frames, at most 12 pixels each). Still open in phase 1: face, layer and real-size checks in the review.
+
 ### Transcript editor (phase C)
 A "Transcript" tab in the editor: click a word to play from there; correct, delete or add words; edit a line; set a word's start and end
 between its neighbours; search and replace; doubtful words underlined and warnings listed; transcribe one stretch again (can be

@@ -1,3 +1,4 @@
+import { FILM_POLICY } from "./policy.ts";
 import type { Beat } from "../timing.ts";
 import type { ScriptContent, Settings } from "../types.ts";
 
@@ -51,7 +52,7 @@ export function compositionHtml(c: ScriptContent, settings: Settings, list: Beat
   const audio = (media.audio ?? []).map((a, i) => `<audio id="a${i}" src="${esc(a.src)}" data-start="${a.start}" data-duration="${a.duration}" data-track-index="${2 + i}" data-volume="1"></audio>`).join("\n");
 
   return `<!doctype html>
-<html lang="${c.language === "hindi" ? "hi" : "en"}"><head><meta charset="utf-8"><meta name="viewport" content="width=1080, height=1920">
+<html lang="${c.language === "hindi" ? "hi" : "en"}"><head><meta charset="utf-8">${FILM_POLICY}<meta name="viewport" content="width=1080, height=1920">
 <style>
 ${[500, 800].map(w => face(w, "devanagari", "U+0900-097F,U+200C-200D,U+20B9,U+25CC") + face(w, "latin", "U+0000-00FF,U+2000-206F")).join("\n")}
 *{margin:0;padding:0;box-sizing:border-box}

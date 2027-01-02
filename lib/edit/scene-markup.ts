@@ -1,5 +1,6 @@
 /** The pictures, captions and graphics laid over the speaker, as one HTML page. The renderer films it and the editor
  *  shows it, so both are the same by construction. Runs in a browser too: no files, no settings, nothing from Node. */
+import { FILM_POLICY } from "../render/policy.ts";
 import { esc, FONTS } from "../render/composition.ts";
 import { GRAPHICS, styled } from "./templates.ts";
 import { CURVES, EASE_JS, curveOf, enterCurve, exitCurve, moveAt, pathOf, REVEALS, smear, type Curve } from "./motion.ts";
@@ -277,7 +278,7 @@ ${clips.join("\n")}
 </div></div>`, script = `window.__timelines=window.__timelines||{};const tl=gsap.timeline({paused:true});
 ${curved ? `${EASE_JS}\n` : ""}${js.join("\n")}
 tl.to({},{duration:0},${total});window.__timelines["main"]=tl;`;
-  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=${size.width}, height=${size.height}"><style>${fonts}
+  const html = `<!doctype html><html><head><meta charset="utf-8">${FILM_POLICY}<meta name="viewport" content="width=${size.width}, height=${size.height}"><style>${fonts}
 ${css}</style></head><body>
 ${body}<script src="gsap.min.js"></script><script>
 ${script}</script></body></html>`;

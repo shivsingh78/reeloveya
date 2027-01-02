@@ -1,5 +1,6 @@
 /** Captions are drawn by HyperFrames as transparent full-frame images, one per line, then overlaid by FFmpeg.
  *  This keeps the bundled fonts and Devanagari shaping, which FFmpeg's own subtitle filter cannot load. */
+import { FILM_POLICY } from "../render/policy.ts";
 import { hyperframes } from "../programs.ts";
 import { copyFileSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -19,7 +20,7 @@ export function captionHtml(items: Art[], size: { width: number; height: number 
   // Callouts sit where the captions are not.
   const calloutAt = style.position === "top" ? "bottom:18%" : "top:11%";
   const inner = (a: Art) => a.words ? a.words.map((w, i) => `<b${i === a.active ? ' class="on"' : ""}>${esc(w)}</b>`).join(" ") : esc(a.text);
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=${size.width}, height=${size.height}"><style>
+  return `<!doctype html><html><head><meta charset="utf-8">${FILM_POLICY}<meta name="viewport" content="width=${size.width}, height=${size.height}"><style>
 ${face(800, "devanagari", "U+0900-097F,U+200C-200D,U+20B9,U+25CC")}${face(800, "latin", "U+0000-00FF,U+2000-206F")}
 *{margin:0;padding:0;box-sizing:border-box}html,body{width:${size.width}px;height:${size.height}px;overflow:hidden;background:transparent}
 #root{position:relative;width:${size.width}px;height:${size.height}px;font-family:'RV',sans-serif;font-weight:800}
