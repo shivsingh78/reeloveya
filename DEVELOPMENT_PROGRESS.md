@@ -31,7 +31,7 @@ Roadmap to an installable Windows video editor. Branch `feat/professional-ai-stu
 Order set by the owner. Detail is in `docs/AGENT-ARCHITECTURE.md` (phases approved by the owner, per the session that wrote it; phase 1
 first) and `docs/STUDIO-UPGRADE.md`.
 
-1. Transcription brief: A language change (`0cbe5b4`), B reliability (`d791dc0`), D reanalysis check (`8ec8ed6`), C transcript editor (committed;
+1. Transcription brief: A language change (`0cbe5b4`), B reliability (`d791dc0`), D reanalysis check (`8ec8ed6`), C transcript editor (`97dc107`;
    see below). E image generation is not started: providers and stand-ins first; approval before any paid call or model download.
 2. Architecture roadmap: renderer security (the filmed page has no content security policy; reported, not yet verified here), playback
    freeze, whole-caption-style cache key that re-renders every clip, persistent creative context, `create_video_draft`, session permissions
