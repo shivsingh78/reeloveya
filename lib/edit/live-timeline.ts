@@ -1,4 +1,6 @@
 /** Direct changes to a timeline, by a person or an outside AI app. Each call makes one new version or none. */
+import { FPS } from "./timeline.ts";
+import { speechSplit } from "./pauses.ts";
 import { GRAPHICS } from "./templates.ts";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -83,16 +85,23 @@ function translate(o: Operation, body: PlanBody, sources: Source[], media: EditM
   const one = (name: string) => { const id = find(name); return body.clips.find(c => c.id === id) ?? (() => { throw new AppError(`There is no clip ${id}. The clips are ${body.clips.map(c => c.id).join(", ")}`, 422); })(); };
   switch (o.op) {
     case "cut": return [{ op: "cutSource", from: o.from, to: o.to, mediaId: o.media }];
-    case "split": return [{ op: "split", at: o.at, mediaId: o.media }];
+    case "split": {
+      // An AI app's split moves out of the middle of a word, unless it asks for the exact moment. A person's is taken as put.
+      const mediaId = o.media ?? body.clips[0].mediaId, c = body.clips.find(x => x.mediaId === mediaId && o.at > x.start && o.at < x.end), heard = sources.find(s => s.media.id === mediaId)?.analysis;
+      if (own || o.exact || !c || !heard) return [{ op: "split", at: o.at, mediaId: o.media }];
+      const at = speechSplit(o.at, heard.transcript.segments.flatMap(s => s.words), [...heard.silences, ...(heard.pauses ?? [])], { start: c.start, min: c.start + 0.3, max: c.end - 0.3, speed: c.speed ?? 1, fps: FPS });
+      return [{ op: "split", at, mediaId: o.media, ...(at !== o.at ? { asked: o.at } : {}) }];
+    }
     case "trim": return [{ op: "trimClip", clip: one(o.clip).id, start: o.start, end: o.end }];
     case "remove": return [{ op: "removeClips", clips: o.clips.map(c => one(c).id) }];
     case "move": return [{ op: "move", clip: one(o.clip).id, to: o.to - 1 }];
     case "zoom": return [{ op: "zoom", value: o.value, clips: many(o.clips) ?? body.clips.map(c => c.id) }];
     case "zoom_keyframes": {
       const c = one(o.clip), cy = sources.find(s => s.media.id === c.mediaId)?.analysis.subject?.cy ?? 0.5;
-      const far = o.keyframes.find(k => k.at < c.start - 0.05 || k.at > c.end + 0.05);
+      // Points already on the clip may lie outside it: a split or trim leaves them there so the zoom carries on as before.
+      const far = o.keyframes.find(k => (k.at < c.start - 0.05 || k.at > c.end + 0.05) && !c.keyframes?.some(old => Math.abs(old.at - k.at) < 0.002));
       if (far) throw new AppError(`A keyframe at ${far.at} s is outside clip ${c.id} (${c.start} to ${c.end} s)`, 422);
-      return [{ op: "keyframes", clip: c.id, points: o.keyframes.map(k => ({ at: round(k.at), scale: k.scale, x: k.x ?? 0.5, y: k.y ?? round(cy) })) }];
+      return [{ op: "keyframes", clip: c.id, points: o.keyframes.map(k => ({ at: round(k.at), scale: k.scale, x: k.x ?? 0.5, y: k.y ?? round(cy), ...(k.ease ? { ease: k.ease } : {}) })) }];
     }
     case "captions": {
       const { op: _op, ...set } = o, given = Object.fromEntries(Object.entries(set).filter(([, v]) => v !== undefined));

@@ -29,3 +29,20 @@ export function pauseCuts(words: Word[], silences: [number, number][], dips: [nu
     return end - start >= 0.12 ? [[start, end]] : [];
   });
 }
+
+/** Where to divide the footage instead of `t`, when `t` falls inside a word: the nearest pause, or failing that the nearest edge of a
+ *  word, no further than 0.6 s off and inside [min, max]. It lands on a whole frame of the clip that starts at `start`, so the two
+ *  halves together are exactly as long as the clip was. A moment that cuts no word is returned as it is. */
+export function speechSplit(t: number, words: Word[], quiet: [number, number][], clip: { start: number; min: number; max: number; speed: number; fps: number }): number {
+  const inside = (x: number) => words.some(w => w.start + 0.005 < x && x < w.end - 0.005);
+  if (!inside(t)) return t;
+  const near = (list: number[]) => list.filter(p => p >= clip.min && p <= clip.max && Math.abs(p - t) <= 0.6).sort((a, b) => Math.abs(a - t) - Math.abs(b - t))[0];
+  const pauses = quiet.flatMap(([s, e]) => {
+    const mid = (s + e) / 2, from = Math.max(s, words.findLast(w => (w.start + w.end) / 2 < mid)?.end ?? s), to = Math.min(e, words.find(w => (w.start + w.end) / 2 >= mid)?.start ?? e);
+    return to - from >= 0.08 ? [Math.max(from + 0.04, Math.min(to - 0.04, t))] : [];
+  });
+  const best = near(pauses) ?? near(words.flatMap(w => [w.start, w.end]).filter(x => !inside(x)));
+  if (best === undefined) return t;
+  const k = ((best - clip.start) / clip.speed) * clip.fps, frames = [Math.floor(k), Math.ceil(k)].map(n => Math.round((clip.start + (n * clip.speed) / clip.fps) * 1000) / 1000);
+  return frames.sort((a, b) => Number(inside(a)) - Number(inside(b)) || Math.abs(a - best) - Math.abs(b - best))[0];
+}

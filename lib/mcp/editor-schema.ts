@@ -32,7 +32,7 @@ const clips = z.array(clip).min(1).max(80).optional().describe("Left out: every 
 
 export const operation = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("cut"), from: at, to: at, media: id.optional() }).describe("Remove this stretch of footage. Cut between words, using the word times from the analysis"),
-  z.strictObject({ op: z.literal("split"), at, media: id.optional() }).describe("Divide a clip in two without removing anything, so each part can be framed differently"),
+  z.strictObject({ op: z.literal("split"), at, media: id.optional(), exact: z.boolean().optional().describe("true: divide exactly here, even inside a word") }).describe("Divide a clip in two without removing anything, so each part can be framed differently. A moment inside a word moves to the nearest pause or word edge, at most 0.6 s; the reply says where"),
   z.strictObject({ op: z.literal("trim"), clip, start: at, end: at }).describe("Set where a clip starts and ends. Can also bring back footage that was removed"),
   z.strictObject({ op: z.literal("remove"), clips: z.array(clip).min(1).max(80) }),
   z.strictObject({ op: z.literal("move"), clip, to: z.number().int().min(1).max(80) }).describe("to: the new position, counted from 1"),

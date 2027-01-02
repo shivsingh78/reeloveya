@@ -97,6 +97,17 @@ A sheet of all of them is in `docs/motion-graphics.png`, made with sample words.
 Not checked: Hindi or very long text in the graphics, 16:9 and 1:1, real footage, and nobody has judged how they look in motion.
 The next work on them is in `docs/STUDIO-UPGRADE.md`.
 
+### Fix: zoom easing and splits inside words
+- `zoom_keyframes` accepted `ease` and dropped it when saving, both for AI apps and for moves added by hand. It is now kept.
+- An AI app's split inside a word moves to the nearest pause, else the nearest word edge, at most 0.6 s (`exact: true` keeps the moment
+  asked for). A person's split stays where it is put.
+- Every new split lands on a whole frame (17 ms at most from the moment asked for). A split between two frames added a frame and shifted
+  the sound after it.
+- A split slow push carries on across the join instead of starting again.
+- Stored versions are not changed. A cut that removes footage may still fall inside a word.
+- Checked: 211 unit tests, all browser suites, 17 provider tests, 32 stored versions identical; on a copy of real footage both joins sound
+  identical to the unsplit video. Not checked by ear.
+
 ### Graphics upgrade, phase B, first part: how a graphic moves
 Each graphic layer may set speed (0.5 to 2), strength of movement (0 to 2), a spring, and leaving again part by part. Set in Properties
 or through MCP (`motion`). With nothing set, a graphic is drawn exactly as before.

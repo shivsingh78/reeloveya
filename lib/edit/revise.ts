@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { keyword, phrases, sceneFor, trackFor, type Context } from "./director.ts";
 import { AppError } from "../store.ts";
 import { calloutsFor } from "./context.ts";
-import { cropFor, cuesFor, planDuration, place, shows } from "./timeline.ts";
+import { cropFor, cuesFor, planDuration, place, shows, FPS, frameCount } from "./timeline.ts";
 import { curveOf, divide, moveAt, pathOf } from "./motion.ts";
 import { fitTarget, sentences, type Segment, type Source } from "./select.ts";
 import { FLOATING } from "./scene-markup.ts";
@@ -17,7 +17,7 @@ export type Op =
   | { op: "trimClip"; clip: string; start: number; end: number }
   | { op: "cutRange"; from: number; to: number }
   | { op: "cutSource"; from: number; to: number; mediaId?: string }
-  | { op: "split"; at: number; mediaId?: string }
+  | { op: "split"; at: number; mediaId?: string; asked?: number }
   | { op: "keyframes"; clip: string; points: NonNullable<Clip["keyframes"]> }
   | { op: "move"; clip: string; to: number }
   | { op: "restore"; reason: "silence" | "cuts" }
@@ -238,21 +238,29 @@ export function applyOps(input: PlanBody, ops: Op[], sources: Source[], about = 
       const from = o.op === "split" ? o.at : o.from, to = o.op === "split" ? o.at : o.to;
       if (o.op === "cutSource" && !(to > from)) fail("The time range is empty.");
       const media = o.mediaId ?? body.clips[0].mediaId, out: Clip[] = [];
-      let hits = 0;
+      let hits = 0, divided = from;
       for (const c of body.clips) {
-        const a = Math.max(c.start, from), b = Math.min(c.end, to);
+        let a = Math.max(c.start, from), b = Math.min(c.end, to);
         if (c.mediaId !== media || (o.op === "split" ? from <= c.start || from >= c.end : b - a <= 0.02)) { out.push(c); continue; }
+        // Video is cut between frames. A split anywhere else would round both halves up or down and move the sound after it.
+        if (o.op === "split") { const step = (c.speed ?? 1) / FPS; a = b = divided = round(c.start + Math.round((from - c.start) / step) * step); }
         if (o.op === "split" && (from - c.start < 0.3 || c.end - from < 0.3)) fail(`A split at ${from} s would leave a piece shorter than 0.3 s in clip ${c.id.slice(1)}.`);
         hits++;
-        const head = a - c.start >= 0.3 ? part(c, c.start, a, c.id) : undefined;
-        const tail = c.end - b >= 0.3 ? { ...part(c, b, c.end, head ? fresh() : c.id), ...(head ? { transition: { type: "cut" as const, duration: 0 } } : {}) } : undefined;
+        // A slow push is timed by the clip's own length, so each half would begin again. It becomes two points on one even line.
+        let whole = c;
+        if (o.op === "split" && c.zoom === "slow" && !c.keyframes) {
+          const seconds = frameCount(c) / FPS, speed = c.speed ?? 1, scale = (at: number) => round(1 + (0.06 * (at - c.start)) / speed / seconds), point = (at: number) => ({ at: round(at), scale: scale(at), x: 0.5, y: 0.5, ease: "linear" as const });
+          whole = { ...c, zoom: "none", keyframes: [point(c.start), point(from), point(c.start + seconds * speed)] };
+        }
+        const head = a - c.start >= 0.3 ? part(whole, c.start, a, c.id) : undefined;
+        const tail = c.end - b >= 0.3 ? { ...part(whole, b, c.end, head ? fresh() : c.id), ...(head ? { transition: { type: "cut" as const, duration: 0 } } : {}) } : undefined;
         if (o.op === "cutSource") forget({ ...c, start: head ? round(a) : c.start, end: tail ? round(b) : c.end });
         out.push(...[head, tail].filter(x => !!x));
       }
       if (!hits) fail(o.op === "split" ? `No clip is playing ${from} s of the footage.` : `Nothing between ${from} and ${to} s of the footage is in the video.`);
       if (!out.length) fail("That would remove every clip.");
       body.clips = out;
-      changes.push(o.op === "split" ? `Split at ${round(from)} s of the footage` : `Cut ${round(from)}–${round(to)} s of the footage`);
+      changes.push(o.op === "split" ? `Split at ${divided} s of the footage${o.asked === undefined ? "" : ` (asked for ${round(o.asked)} s, which is inside a word)`}` : `Cut ${round(from)}–${round(to)} s of the footage`);
     } else if (o.op === "keyframes") {
       const [c] = pick([o.clip]);
       if (o.points.length) { c.keyframes = [...o.points].sort((a, b) => a.at - b.at); c.zoom = "none"; } else delete c.keyframes;
