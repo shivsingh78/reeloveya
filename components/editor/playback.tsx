@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { drawn, PANEL } from "@/lib/edit/scene-markup";
+import { clipPath, shownAt } from "@/lib/edit/motion";
+import { drawn, frameOf, PANEL, windowOf } from "@/lib/edit/scene-markup";
 import { heard, heldAt, moveAt, shows, type Placed } from "@/lib/edit/timeline";
 import type { EditMedia, EditPlan, Element } from "@/lib/edit/types";
 
@@ -56,7 +57,7 @@ export function Playback({ url, plan, media, placed, from, onTime, onEnd }: { ur
       const el = players[e.id];
       if (!el) continue;
       const on = now >= w.from && now < Math.min(w.to, total), at = (e.from ?? 0) + Math.max(0, now - w.from), box = el.parentElement;
-      if (e.kind === "video" && box) { box.style.visibility = on ? "visible" : "hidden"; const p = moveAt(e, Math.max(0, now - w.from)); box.style.left = `${p.x * 100}%`; box.style.top = `${p.y * 100}%`; box.style.transform = `translate(-50%,-50%) rotate(${e.rotation ?? 0}deg) scale(${p.scale})`; }
+      if (e.kind === "video" && box) { box.style.visibility = on ? "visible" : "hidden"; const since = Math.max(0, now - w.from), p = moveAt(e, since), q = shownAt(e, since); Object.assign(box.style, frameOf(e, box.clientWidth)); box.style.left = `${(p.x + q.dx) * 100}%`; box.style.top = `${(p.y + q.dy) * 100}%`; box.style.transform = `translate(-50%,-50%) rotate(${p.rotation}deg) scale(${p.scale * q.scale})`; box.style.opacity = String(Math.max(0, Math.min(1, p.opacity * q.opacity))); box.style.clipPath = clipPath(q) ?? ""; box.style.filter = q.blur ? `blur(${Math.max(0, q.blur) * box.parentElement!.clientWidth}px)` : ""; }
       if (!on) { if (!el.paused) el.pause(); if (now < w.from && Math.abs(el.currentTime - at) > 0.05 && !el.seeking) el.currentTime = at; continue; }
       const level = Math.min(1, heard(e) * 10 ** (-(e.duck ?? 0) / 20)), into = e.fadeIn ? (now - w.from) / e.fadeIn : 1, outof = e.fadeOut ? (w.to - now) / e.fadeOut : 1;
       el.volume = level * Math.max(0, Math.min(1, into, outof));
@@ -98,7 +99,7 @@ export function Playback({ url, plan, media, placed, from, onTime, onEnd }: { ur
   return <>
     {[a, b].map((r, i) => <div key={i} className="absolute inset-x-0 bottom-0 overflow-hidden bg-black"><video ref={r} data-player={i} preload="auto" playsInline className="h-full w-full" /></div>)}
     {free.map(e => {
-      const w = e.crop ?? { x: 0, y: 0, w: 1, h: 1 }, p = media.find(m => m.id === e.asset)?.probe ?? { width: 16, height: 9 }, keep = (el: HTMLMediaElement | null) => { tracks.current[e.id] = el; };
+      const p = media.find(m => m.id === e.asset)?.probe ?? { width: 16, height: 9 }, w = windowOf(e, p), keep = (el: HTMLMediaElement | null) => { tracks.current[e.id] = el; };
       if (e.kind === "sound") return <audio key={e.id} ref={keep} data-layer-player={e.id} preload="auto" src={`${url}/media/${e.asset}`} />;
       return <div key={e.id} className="absolute overflow-hidden" style={{ width: `${e.width * 100}%`, aspectRatio: `${w.w * p.width}/${w.h * p.height}`, opacity: e.opacity ?? 1, visibility: "hidden" }}><video ref={keep} data-layer-player={e.id} muted={!heard(e)} preload="auto" playsInline src={`${url}/proxy?media=${encodeURIComponent(e.asset!)}`} className="absolute max-w-none" style={{ width: `${100 / w.w}%`, height: `${100 / w.h}%`, left: `${(-100 * w.x) / w.w}%`, top: `${(-100 * w.y) / w.h}%` }} /></div>;
     })}

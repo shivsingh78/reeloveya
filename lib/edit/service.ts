@@ -1,5 +1,6 @@
 /** Projects, uploads and references. Every lookup goes through the owner check. */
-import { chmodSync, createWriteStream, mkdirSync, renameSync, rmSync } from "node:fs";
+import { LUT_BYTES, parseLut } from "./lut.ts";
+import { readFileSync, chmodSync, createWriteStream, mkdirSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -94,11 +95,11 @@ export async function projectDetail(who: Principal, projectId: string) {
 export async function addMedia(who: Principal, projectId: string, input: { name: string; role: string; rights: boolean }, body: ReadableStream<Uint8Array> | null) {
   const c = config().edit;
   owned(await repo.read(), who, projectId);
-  if (input.role !== "raw" && input.role !== "reference" && input.role !== "broll" && input.role !== "music") throw new AppError("Unknown upload type");
+  if (input.role !== "raw" && input.role !== "reference" && input.role !== "broll" && input.role !== "music" && input.role !== "lut") throw new AppError("Unknown upload type");
   if (!input.rights) throw new AppError("Confirm you have the right to use this video");
   const name = path.basename(input.name || "").replace(/[^\p{L}\p{N} ._()-]/gu, "_").slice(-80);
   const ext = path.extname(name).toLowerCase();
-  const image = input.role === "broll" && IMAGES.includes(ext), sound = input.role === "music", allowed = sound ? SOUNDS : EXT;
+  const image = input.role === "broll" && IMAGES.includes(ext), sound = input.role === "music", table = input.role === "lut", allowed = table ? [".cube"] : sound ? SOUNDS : EXT, most = table ? LUT_BYTES : c.maxFileBytes;
   if (!image && !allowed.includes(ext)) throw new AppError(`Allowed file types: ${[...allowed, ...(input.role === "broll" ? IMAGES : [])].join(", ")}`);
   if (!body) throw new AppError("The upload was empty");
 
@@ -110,12 +111,12 @@ export async function addMedia(who: Principal, projectId: string, input: { name:
     const limit = new Transform({
       transform(chunk, _e, done) {
         size += chunk.length;
-        done(size > c.maxFileBytes ? new AppError(`File must be ${Math.round(c.maxFileBytes / 1048576)} MB or smaller`, 413) : null, chunk);
+        done(size > most ? new AppError(`File must be ${Math.round(most / 1048576)} MB or smaller`, 413) : null, chunk);
       },
     });
     await pipeline(Readable.fromWeb(body as any), limit, createWriteStream(tmp, { flags: "wx" }));
     if (!size) throw new AppError("The upload was empty");
-    const probe = image ? await probeImage(tmp) : sound ? await probeSound(tmp) : await probeMedia(tmp);
+    const probe = table ? (parseLut(readFileSync(tmp, "utf8")), { duration: 0, width: 0, height: 0, fps: 0, videoCodec: "", hasAudio: false, container: "cube" }) : image ? await probeImage(tmp) : sound ? await probeSound(tmp) : await probeMedia(tmp);
     if (!sound && probe.duration > c.maxDurationSec) throw new AppError(`Video must be ${c.maxDurationSec} seconds or shorter`, 413);
     const hash = await sha256(tmp);
     renameSync(tmp, final);

@@ -139,7 +139,7 @@ export default function Workspace() {
   };
 
   // XMLHttpRequest, because fetch cannot report upload progress.
-  const send = (file: File, role: "raw" | "reference" | "broll" | "music") => new Promise<void>((resolve, reject) => {
+  const send = (file: File, role: EditMedia["role"]) => new Promise<void>((resolve, reject) => {
     const x = new XMLHttpRequest();
     x.open("POST", `/api/edit/upload/${id}?${new URLSearchParams({ name: file.name, role, rights: "yes" })}`);
     x.setRequestHeader("x-reeloveya-upload", "1");
@@ -148,10 +148,10 @@ export default function Workspace() {
     x.onerror = () => reject(new Error(`${file.name}: the connection was lost`));
     x.send(file);
   });
-  const bring = (files: File[], role: "raw" | "reference" | "broll" | "music") => act(async () => { try { for (const f of files) { setUpload({ name: f.name, percent: 0 }); await send(f, role); await reload(); } } finally { setUpload(undefined); } });
-  const pick = (role: "raw" | "reference" | "broll" | "music") => (e: React.ChangeEvent<HTMLInputElement>) => { const files = [...(e.target.files ?? [])]; e.target.value = ""; void bring(files, role); };
-  const fileInput = (role: "raw" | "reference" | "broll" | "music", label: string) => (
-    <Label text={label}><input type="file" className="field" accept={role === "music" ? ".mp3,.m4a,.wav,.ogg,.flac" : `.mp4,.mov,.webm,video/mp4,video/quicktime,video/webm${role === "broll" ? ",.png,.jpg,.jpeg" : ""}`} multiple disabled={!rights || pending} onChange={pick(role)} /></Label>
+  const bring = (files: File[], role: EditMedia["role"]) => act(async () => { try { for (const f of files) { setUpload({ name: f.name, percent: 0 }); await send(f, role); await reload(); } } finally { setUpload(undefined); } });
+  const pick = (role: EditMedia["role"]) => (e: React.ChangeEvent<HTMLInputElement>) => { const files = [...(e.target.files ?? [])]; e.target.value = ""; void bring(files, role); };
+  const fileInput = (role: EditMedia["role"], label: string) => (
+    <Label text={label}><input type="file" className="field" accept={role === "lut" ? ".cube" : role === "music" ? ".mp3,.m4a,.wav,.ogg,.flac" : `.mp4,.mov,.webm,video/mp4,video/quicktime,video/webm${role === "broll" ? ",.png,.jpg,.jpeg" : ""}`} multiple disabled={!rights || pending} onChange={pick(role)} /></Label>
   );
 
   const placed = place(plan?.clips ?? []);
@@ -466,7 +466,7 @@ export default function Workspace() {
       notices={<div className="max-h-[40vh] overflow-y-auto empty:hidden">{msg && <div className="px-3 pt-2"><Alert>{msg}</Alert></div>}{(notice || working || flow.status === "paused" || flow.error || byRules) && <div className="notices px-3 pt-2">{footageMessages}</div>}</div>}
       left={here => [
         { id: "media", label: "Media", body: <Library url={base} media={data.media} here={here} rights={rights} onRights={setRights} limits={data.limits} busy={pending} uploading={upload} onFiles={(files, role) => void bring(files, role)} onAsk={text => void change(text)} /> },
-        { id: "effects", label: "Effects", body: <Effects plan={plan} here={here} /> },
+        { id: "effects", label: "Effects", body: <Effects media={data.media} plan={plan} here={here} /> },
         { id: "scenes", label: "Scenes", body: <div className="p-3">{storyboard(here)}</div> },
         { id: "style", label: "Style", body: <div className="space-y-4 p-3">{styleAndFacts}</div> },
       ]}

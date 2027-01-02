@@ -1,4 +1,6 @@
 /** Pure timeline arithmetic, shared by planning, revision, rendering and the editor page. */
+import { cameraAt } from "./motion.ts";
+export { moveAt } from "./motion.ts";
 import type { Aspect, Clip, Cue, Element, EditMedia, MediaAnalysis } from "./types.ts";
 
 export const FPS = 30;
@@ -45,15 +47,6 @@ export const overlaysFor = (placed: Placed[], elements: Element[] = []): Overlay
   return placed.map(p => all.flatMap(({ element, t }) => t && t.from < p.from + p.length - 0.001 && t.to > p.from + 0.001 ? [{ element, from: round(t.from - p.from), to: round(t.to - p.from) }] : []));
 };
 
-/** Where a layer is, and how large, so many seconds after it appeared. */
-export function moveAt(e: Pick<Element, "x" | "y" | "moves">, t: number): { x: number; y: number; scale: number } {
-  const path = e.moves ?? [], first = path[0];
-  if (!first) return { x: e.x, y: e.y, scale: 1 };
-  const all = first.at > 0 ? [{ at: 0, x: e.x, y: e.y, scale: 1 }, ...path] : path, i = all.findLastIndex(q => q.at <= t), a = all[Math.max(0, i)], b = all[i + 1];
-  if (i < 0 || !b) return { x: a.x, y: a.y, scale: a.scale };
-  const u = (t - a.at) / (b.at - a.at), mid = (k: "x" | "y" | "scale") => a[k] + (b[k] - a[k]) * u;
-  return { x: mid("x"), y: mid("y"), scale: mid("scale") };
-}
 /** How loud a video or sound layer is; 0 when it is not heard at all. */
 export const heard = (e: Element) => e.hidden || (e.kind !== "sound" && e.kind !== "video") ? 0 : e.volume ?? (e.kind === "sound" ? 1 : 0);
 
@@ -66,9 +59,7 @@ export function heldAt(c: Clip, source: number): Clip {
   const speed = c.speed ?? 1, t = (source - c.start) / speed, seconds = (c.end - c.start) / speed;
   const still: Clip = { ...c, start: source, end: source + 1 / FPS, captions: [], transition: { type: "cut", duration: 0 }, speed: undefined, tail: undefined, track: undefined, keyframes: undefined, ...(c.track?.length ? { cropX: between(c.track, t) } : {}) };
   if (c.keyframes?.length) {
-    const k = c.keyframes, i = k.findLastIndex(p => p.at <= source), a = k[Math.max(0, i)], b = k[i + 1] ?? a, u = i < 0 || a === b ? 0 : (source - a.at) / (b.at - a.at), e = u * u * (3 - 2 * u);
-    const mid = (key: "scale" | "x" | "y") => a[key] + (b[key] - a[key]) * e;
-    still.keyframes = [{ at: source, scale: mid("scale"), x: mid("x"), y: mid("y") }];
+    still.keyframes = [{ at: source, ...cameraAt(c.keyframes, source) }];
   } else if (c.zoom === "slow") { still.zoom = "none"; still.keyframes = [{ at: source, scale: 1 + (0.06 * t) / seconds, x: 0.5, y: 0.5 }]; }
   return still;
 }

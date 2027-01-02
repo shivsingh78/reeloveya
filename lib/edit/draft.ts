@@ -17,10 +17,11 @@ export function withDraft<T extends PlanBody>(plan: T, ops: Operation[]): T {
       if (o.start !== undefined) q.start = o.start;
       if (o.end !== undefined) q.end = o.end;
     } else if (o.op === "graphic_style") { const s = clip(o.clip)?.scene; if (s) { const { op: _, clip: __, ...set } = o; apply(s, set); } }
-    else if (o.op === "layer_edit") { const e = p.elements?.find(x => x.id === o.layer); if (e) { const { op: _, layer: __, fade_in, fade_out, ...set } = o; apply(e, { ...set, fadeIn: fade_in, fadeOut: fade_out, ...(set.moves && !set.moves.length ? { moves: null } : {}) }); } }
-    else if (o.op === "zoom_keyframes") { const c = clip(o.clip); if (c) { if (o.keyframes.length) { c.keyframes = o.keyframes.map(k => ({ at: k.at, scale: k.scale, x: k.x ?? 0.5, y: k.y ?? 0.5 })); c.zoom = "none"; } else delete c.keyframes; } }
+    else if (o.op === "layer_edit") { const e = p.elements?.find(x => x.id === o.layer); if (e) { const { op: _, layer: __, fade_in, fade_out, motion_blur, ...set } = o; apply(e, { ...set, ...(motion_blur !== undefined ? { blur: motion_blur || null } : {}), fadeIn: fade_in, fadeOut: fade_out, ...(set.moves && !set.moves.length ? { moves: null } : {}) }); } }
+    else if (o.op === "zoom_keyframes") { const c = clip(o.clip); if (c) { if (o.keyframes.length) { c.keyframes = o.keyframes.map(k => ({ at: k.at, scale: k.scale, x: k.x ?? 0.5, y: k.y ?? 0.5, ...(k.ease ? { ease: k.ease } : {}) })); c.zoom = "none"; } else delete c.keyframes; } }
     else if (o.op === "volume") for (const c of p.clips) { if (!o.clips || o.clips.includes(c.id)) c.volume = o.value; }
-    else if (o.op === "sound") apply(p.audio, { volume: o.volume, fadeIn: o.fade_in, fadeOut: o.fade_out, ...(o.level !== undefined ? { normalize: o.level } : {}) });
+    else if (o.op === "sound") apply(p.audio, { volume: o.volume, fadeIn: o.fade_in, fadeOut: o.fade_out, ...(o.level !== undefined ? { normalize: o.level } : {}), ...(o.denoise ? { denoise: o.denoise === "none" ? null : o.denoise } : {}) });
+    else if (o.op === "camera_blur") apply(p, { blur: o.amount || null });
   }
   return p;
 }

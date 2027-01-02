@@ -7,11 +7,13 @@ import { config } from "../env.ts";
 import { ffmpegPath, inspect, run } from "../render/probe.ts";
 import { dataDir } from "../store.ts";
 import { renderCaptions, type Art } from "./captions.ts";
-import { drawn, PANEL, renderScenes, type Picture, type Segment } from "./compose.ts";
+import { drawn, PANEL, renderScenes, windowOf, type Picture, type Segment } from "./compose.ts";
 import { AUDIO_GUARD, IMAGE_GUARD, INPUT_GUARD, sha256 } from "./media.ts";
 import { planBody, validatePlan } from "./plan.ts";
 import { SIZES } from "./timeline.ts";
-import type { Clip, EditMedia, EditPlan } from "./types.ts";
+import type { Clip, EditMedia, EditPlan, Ease } from "./types.ts";
+import { curveOf, ease } from "./motion.ts";
+import { inFilter, lutFile } from "./lut.ts";
 
 import { FPS, frameCount, heard, overlaysFor, place, planDuration, shows, type Overlay } from "./timeline.ts";
 export { frameCount, planDuration };
@@ -35,26 +37,46 @@ export function cropExpression(c: Clip): string {
   return e;
 }
 
+/** The camera leaves a smear while it zooms: several pictures of each frame, a moment apart, laid over one another.
+ *  `still` names the two places of the camera between which one single picture is taken. */
+export interface Smeared { amount: number; still?: boolean }
+const SHUTTER = 8;
+/** How many pictures make one frame, and from when to when they are taken, in frames around its moment. */
+export const shutter = (amount: number) => { const n = Math.max(2, Math.round(amount * SHUTTER)), last = Math.floor(n / 2); return { n, last, from: (last - n + 1) / SHUTTER, to: last / SHUTTER }; };
+
 /** Zoom over the clip's own output time. Eased between keyframes and held before the first and after the last. */
-export function zoomFilter(c: Clip, W: number, H: number, seconds: number): string {
+export function zoomFilter(c: Clip, W: number, H: number, seconds: number, blur?: Smeared): string {
   const speed = c.speed ?? 1;
   const points = c.keyframes?.length ? c.keyframes.map(k => ({ ...k, t: (k.at - c.start) / speed }))
     : c.zoom === "slow" ? [{ t: 0, scale: 1, x: 0.5, y: 0.5 }, { t: seconds, scale: 1.06, x: 0.5, y: 0.5 }] : [];
   if (!points.length || points.every(p => p.scale === 1)) return "";
+  // For a smear the clock runs faster, and only a clip that moves needs one.
+  const smeared = blur && points.some(p => p.scale !== points[0].scale || p.x !== points[0].x || p.y !== points[0].y) ? shutter(blur.amount).n : 0, now = smeared && !blur!.still ? `on/${FPS * SHUTTER}` : `on/${FPS}`;
+  const eased = !!c.keyframes?.some(k => k.ease);
   const curve = (key: "scale" | "x" | "y") => {
+    if (smeared && blur!.still) return `${points[0][key].toFixed(5)}+(${(points.at(-1)![key] - points[0][key]).toFixed(5)})*on/${smeared - 1}`;
+    if (eased) {
+      // A Bezier curve as 24 short straight pieces, each added once its time has come.
+      const parts = [points[0][key].toFixed(5)], PIECES = 24;
+      points.slice(1).forEach((b, i) => {
+        const a = points[i], d = b[key] - a[key], curve = "ease" in b && b.ease ? curveOf(b.ease as Ease) : curveOf("smooth"), piece = (b.t - a.t) / PIECES;
+        if (Math.abs(d) > 1e-6) for (let n = 0; n < PIECES; n++) { const step = d * (ease(curve, (n + 1) / PIECES) - ease(curve, n / PIECES)); if (Math.abs(step) > 1e-6) parts.push(`(${step.toFixed(6)})*clip((${now}-(${(a.t + n * piece).toFixed(4)}))/${piece.toFixed(5)},0,1)`); }
+      });
+      return `clip(${parts.join("+")},${key === "scale" ? "1,10" : "0,1"})`;
+    }
     let e = points.at(-1)![key].toFixed(4);
     for (let i = points.length - 2; i >= 0; i--) {
-      const a = points[i], b = points[i + 1], u = `clip((on/${FPS}-(${a.t.toFixed(3)}))/${(b.t - a.t).toFixed(3)},0,1)`;
+      const a = points[i], b = points[i + 1], u = `clip((${now}-(${a.t.toFixed(3)}))/${(b.t - a.t).toFixed(3)},0,1)`;
       const moved = c.keyframes?.length ? `(${u}*${u}*(3-2*${u}))` : u;
-      e = `if(lt(on/${FPS},${b.t.toFixed(3)}),${a[key].toFixed(4)}+(${(b[key] - a[key]).toFixed(4)})*${moved},${e})`;
+      e = `if(lt(${now},${b.t.toFixed(3)}),${a[key].toFixed(4)}+(${(b[key] - a[key]).toFixed(4)})*${moved},${e})`;
     }
     return e;
   };
   // Enlarged first, because positions are whole pixels: without it a slow move trembles.
-  return `scale=${W * 2}:${H * 2},zoompan=z='${curve("scale")}':x='(iw-iw/zoom)*(${curve("x")})':y='(ih-ih/zoom)*(${curve("y")})':d=1:s=${W}x${H}:fps=${FPS}`;
+  return `scale=${W * 2}:${H * 2},zoompan=z='${curve("scale")}':x='(iw-iw/zoom)*(${curve("x")})':y='(ih-ih/zoom)*(${curve("y")})':d=${smeared ? (blur!.still ? smeared : SHUTTER) : 1}:s=${W}x${H}:fps=${smeared ? FPS * SHUTTER : FPS}${!smeared ? "" : `,tmix=frames=${smeared},select='${blur!.still ? `eq(n,${smeared - 1})` : `eq(mod(n,${SHUTTER}),${shutter(blur!.amount).last})`}',setpts=N/${FPS}/TB,fps=${FPS}`}`;
 }
 
-export function clipFilter(c: Clip, size: { width: number; height: number }, fadeOut: number, color: keyof typeof COLORS = "none"): { video: string; audio: string } {
+export function clipFilter(c: Clip, size: { width: number; height: number }, fadeOut: number, color: keyof typeof COLORS = "none", more: { lut?: string; blur?: Smeared } = {}): { video: string; audio: string } {
   const { width: W } = size, seconds = frameCount(c) / FPS, speed = c.speed ?? 1, spoken = (c.end - c.start) / speed;
   // Under a panel the speaker gets the lower part of the frame.
   const split = drawn(c)?.layout === "split", panel = split ? Math.round((size.height * PANEL) / 2) * 2 : 0;
@@ -64,7 +86,7 @@ export function clipFilter(c: Clip, size: { width: number; height: number }, fad
     ? `${start},scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H}:x='(iw-${W})*(${cropExpression(c)})':y='(ih-${H})/2'[f0]`
     : `${start},split[a][b];[a]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},boxblur=20:2,eq=brightness=-0.12[bg];[b]scale=${W}:${H}:force_original_aspect_ratio=decrease:force_divisible_by=2[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2[f0]`;
   // "Slow" used to drift to the top left corner, because crop keeps the position it had at the first frame.
-  const moving = zoomFilter(c, W, H, seconds);
+  const moving = zoomFilter(c, W, H, seconds, more.blur);
   if (moving) video += `;[f0]${moving}[z]`;
   else if (c.zoom === "punch") video += `;[f0]scale=${Math.round(W * 0.54) * 2}:${Math.round(H * 0.54) * 2},crop=${W}:${H}[z]`;
   else video += `;[f0]null[z]`;
@@ -75,7 +97,7 @@ export function clipFilter(c: Clip, size: { width: number; height: number }, fad
   if (c.transition.type === "fade") { fades.push(`fade=t=in:st=0:d=${c.transition.duration}`); afades.push("afade=t=in:st=0:d=0.05"); }
   if (fadeOut) { fades.push(`fade=t=out:st=${Math.max(0, seconds - fadeOut).toFixed(3)}:d=${fadeOut}`); afades.push(`afade=t=out:st=${Math.max(0, seconds - 0.05).toFixed(3)}:d=0.05`); }
   return {
-    video: `${video};[z]${[COLORS[color], ...held, ...fades, "scale=out_range=tv", "setsar=1", "format=yuv420p"].filter(Boolean).join(",")}`,
+    video: `${video};[z]${[COLORS[color], ...(more.lut ? [`format=gbrp,lut3d=file=${inFilter(more.lut)}:interp=tetrahedral`] : []), ...held, ...fades, "scale=out_range=tv", "setsar=1", "format=yuv420p"].filter(Boolean).join(",")}`,
     // aresample keeps any audio/video offset of the source; apad and atrim make both streams the same length.
     audio: ["aresample=48000:async=1:first_pts=0", "aformat=channel_layouts=stereo", ...(speed === 1 ? [] : [`atempo=${speed}`]), ...(c.tail ? [`atrim=duration=${spoken.toFixed(6)}`] : []), "apad", `atrim=duration=${seconds.toFixed(6)}`, ...afades].join(","),
   };
@@ -104,11 +126,11 @@ export function captionStates(c: Clip, animation: EditPlan["captions"]["animatio
 
 const key = (a: Art) => JSON.stringify(a);
 
-interface Layers { images: Map<string, string>; blank: string; broll?: EditMedia; scene?: string }
+interface Layers { images: Map<string, string>; blank: string; broll?: EditMedia; scene?: string; lut?: string }
 
 async function renderClip(c: Clip, m: EditMedia, size: Size, fadeOut: number, plan: EditPlan, layers: Layers, work: string, out: string) {
   const frames = frameCount(c), seconds = frames / FPS, speed = c.speed ?? 1;
-  const f = clipFilter(c, size, fadeOut, plan.color ?? "none");
+  const f = clipFilter(c, size, fadeOut, plan.color ?? "none", { lut: layers.lut, blur: plan.blur ? { amount: plan.blur } : undefined });
   const inputs = ["-ss", c.start.toFixed(3), "-t", (seconds * speed + 0.5).toFixed(3), ...INPUT_GUARD, "-i", mediaPath(m)];
   if (!m.probe.hasAudio) inputs.push("-f", "lavfi", "-t", seconds.toFixed(3), "-i", "anullsrc=r=48000:cl=stereo");
   let next = m.probe.hasAudio ? 1 : 2, label = "v0";
@@ -156,11 +178,19 @@ async function renderClip(c: Clip, m: EditMedia, size: Size, fadeOut: number, pl
     ...pre(), "-preset", "ultrafast", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le", "-f", "mov", out]);
 }
 
+/** The colour table of a plan, ready for the filters. */
+export async function lutOf(plan: Pick<EditPlan, "lut" | "projectId">, media: EditMedia[]): Promise<string | undefined> {
+  const m = plan.lut && media.find(x => x.id === plan.lut!.mediaId && x.projectId === plan.projectId && x.role === "lut");
+  if (!m) return undefined;
+  if (!existsSync(mediaPath(m)) || (await sha256(mediaPath(m))) !== m.sha256) throw new Error(`The colour table ${m.name} is missing or has changed.`);
+  return lutFile(mediaPath(m), m.sha256, plan.lut!.strength, path.join(projectDir(plan.projectId), "cache"));
+}
+
 /** Everything that changes how a clip looks or sounds. A clip with the same key is not rendered again. */
 export function clipKey(c: Clip, source: EditMedia, size: Size, fadeOut: number, plan: EditPlan, broll?: EditMedia, assets: EditMedia[] = [], overlays: Overlay[] = []) {
   const { id: _id, transition, volume: _volume, ...rest } = c; // the sound is mixed apart from the pictures
   const clip = plan.captions.enabled ? rest : { ...rest, captions: [] }; // words that are not drawn do not change the picture
-  return createHash("sha1").update(JSON.stringify([7, plan.stage ?? "", plan.cta ?? "", assets.map(a => a.sha256), source.sha256, clip, transition.type === "fade" ? transition.duration : 0, fadeOut, size, plan.color ?? "none", plan.captions, plan.brand ?? "", broll?.sha256 ?? "", ...(overlays.length ? [overlays.map(o => ({ ...o, element: { ...o.element, volume: undefined, fadeIn: undefined, fadeOut: undefined, duck: undefined } }))] : [])])).digest("hex");
+  return createHash("sha1").update(JSON.stringify([7, plan.stage ?? "", plan.cta ?? "", assets.map(a => a.sha256), source.sha256, clip, transition.type === "fade" ? transition.duration : 0, fadeOut, size, plan.color ?? "none", plan.captions, plan.brand ?? "", broll?.sha256 ?? "", ...(plan.lut || plan.blur ? [{ lut: plan.lut, blur: plan.blur }] : []), ...(overlays.length ? [overlays.map(o => ({ ...o, element: { ...o.element, volume: undefined, fadeIn: undefined, fadeOut: undefined, duck: undefined } }))] : [])])).digest("hex");
 }
 
 const CACHE_BYTES = 2 * 1024 ** 3;
@@ -242,6 +272,7 @@ export async function renderPlan(plan: EditPlan, media: EditMedia[], jobId: stri
     const cache = path.join(dir, "cache");
     mkdirSync(cache, { recursive: true });
     const assets = new Map(media.filter(m => (m.role === "broll" || m.role === "raw") && m.projectId === plan.projectId).map(m => [m.id, m]));
+    const table = await lutOf(plan, media);
     const layers = plan.stage === "edit" ? overlaysFor(place(plan.clips), plan.elements) : [];
     const jobsFor = plan.clips.map((c, i) => {
       const following = plan.clips[i + 1]?.transition, fadeOut = following?.type === "fade" ? following.duration : 0;
@@ -275,7 +306,7 @@ export async function renderPlan(plan: EditPlan, media: EditMedia[], jobId: stri
           // Just the part this clip shows, in the size it is seen, every frame on its own: quick to film and never off by one.
           const begin = (e.from ?? 0) + Math.max(0, -o.from), seconds = Math.min(frameCount(j.c) / FPS, o.to) - Math.max(0, o.from), file = path.join(work, `layer${i}-${e.id}.mp4`);
           if (seconds < 0.01) continue;
-          const wide = Math.min(width, Math.ceil((e.width * size.width * Math.max(1, ...(e.moves ?? []).map(m => m.scale))) / (e.crop?.w ?? 1) / 2) * 2);
+          const wide = Math.min(width, Math.ceil((e.width * size.width * Math.max(1, ...(e.moves ?? []).map(m => m.scale))) / windowOf(e, a.probe).w / 2) * 2);
           await ffmpeg(["-ss", begin.toFixed(3), "-t", (seconds + 0.2).toFixed(3), ...INPUT_GUARD, "-i", mediaPath(a), "-an", "-vf", `fps=${FPS}:start_time=0,scale=${wide}:-2,setsar=1,tpad=stop_mode=clone:stop_duration=0.5`, "-t", (seconds + 0.1).toFixed(3), ...pre(), "-preset", "ultrafast", "-crf", "14", "-g", "1", "-pix_fmt", "yuv420p", file]);
           pictures[e.id] = { src: file, width, height, video: true };
         }
@@ -300,13 +331,13 @@ export async function renderPlan(plan: EditPlan, media: EditMedia[], jobId: stri
       if (existsSync(j.file)) { utimesSync(j.file, new Date(), new Date()); continue; }
       await progress(`Cutting clip ${i + 1} of ${plan.clips.length}`);
       const partial = path.join(work, `clip${i}.mov`);
-      await renderClip(j.c, sources.get(j.c.mediaId)!, size, j.fadeOut, plan, { images, blank, broll: j.broll, scene: scenes.get(j.file) }, work, partial);
+      await renderClip(j.c, sources.get(j.c.mediaId)!, size, j.fadeOut, plan, { images, blank, broll: j.broll, scene: scenes.get(j.file), lut: table }, work, partial);
       renameSync(partial, j.file);
     }
     const parts = jobsFor.map(j => j.file);
     await progress(profile === "export" ? "Joining and encoding the final video" : "Joining and encoding the preview");
     const tmp = path.join(work, "output.mp4");
-    const voice = await soundtrack(plan.clips, id => { const m = sources.get(id)!; return { file: mediaPath(m), hasAudio: !!m.probe.hasAudio }; }, work);
+    const voice = await soundtrack(plan.clips, id => { const m = sources.get(id)!; return { file: mediaPath(m), hasAudio: !!m.probe.hasAudio }; }, work, plan.audio.denoise);
     const level = plan.audio.normalize ? ["-i", await levelled(voice, plan.clips, work)] : voice;
     const music = plan.audio.music && media.find(m => m.id === plan.audio.music!.mediaId && m.projectId === plan.projectId);
     if (music && (!existsSync(mediaPath(music)) || (await sha256(mediaPath(music))) !== music.sha256)) throw new Error(`The sound ${music.name} is missing or has changed.`);

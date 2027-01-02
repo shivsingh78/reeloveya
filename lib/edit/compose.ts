@@ -9,7 +9,7 @@ import { ffmpegPath, ffprobePath, run } from "../render/probe.ts";
 import { sceneHtml, type Segment } from "./scene-markup.ts";
 import { FPS, frameCount } from "./timeline.ts";
 
-export { captionPlace, captionTop, drawn, fit, PANEL, sceneHtml, stage, THEME, type Picture, type Segment } from "./scene-markup.ts";
+export { captionPlace, captionTop, drawn, fit, PANEL, sceneHtml, stage, THEME, windowOf, type Picture, type Segment } from "./scene-markup.ts";
 
 /** Writes `<out>/00000.png …` for each segment. */
 export async function renderScenes(segments: Segment[], size: { width: number; height: number }, work: string) {

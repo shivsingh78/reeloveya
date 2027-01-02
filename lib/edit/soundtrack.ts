@@ -1,6 +1,6 @@
 /** The voice of a whole timeline, taken sample by sample from the original recording. Cutting sound together with a
  *  filtered picture now and then lost a second of speech inside ffmpeg, so the two are cut apart and meet at the end. */
-import { closeSync, openSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync, readSync, statSync, writeFileSync, renameSync } from "node:fs";
 import path from "node:path";
 import { ffmpegPath, run } from "../render/probe.ts";
 import { AUDIO_GUARD, INPUT_GUARD } from "./media.ts";
@@ -59,8 +59,21 @@ export function mix(spans: Span[], seconds: number, read: (s: Span, from: number
 const RAW = ["-f", "s16le", "-ar", String(RATE), "-ac", "2"];
 const as16 = (b: Buffer) => new Int16Array(b.buffer.slice(b.byteOffset, b.byteOffset + (b.length - (b.length % BYTES))));
 
+/** How loud a recording is where nobody speaks: the quietest twentieth of its moments, in dB below full scale.
+ *  Undefined when there is nothing there to take away. */
+export function floorOf(pcm: Int16Array): number | undefined {
+  const step = (RATE / 20) * 2, levels: number[] = [];
+  for (let i = 0; i + step <= pcm.length; i += step) { let e = 0; for (let k = i; k < i + step; k++) e += pcm[k] * pcm[k]; levels.push(10 * Math.log10(e / step + 1e-9) - 90.3); }
+  const some = levels.filter(l => l > -80).sort((x, y) => x - y); // digital silence says nothing about the noise
+  return some.length ? some[Math.floor(some.length / 20)] : undefined;
+}
+/** Takes steady noise such as a fan or hiss away. Its level is measured in the recording; the filter's own guess is far
+ *  too careful. The filter answers 1200 samples (25 ms) late, which is put right here. */
+export const quieter = (how: "light" | "strong", floor: number) => `highpass=f=70,apad=pad_len=1200,afftdn=nr=${how === "light" ? 12 : 24}:nf=${Math.round(Math.max(-75, Math.min(-25, floor + 9)))},atrim=start_sample=1200,asetpts=N/SR/TB`;
+/** The first five minutes of a raw file: enough to know its noise, and bounded in memory. */
+const head = (file: string) => { const fd = openSync(file, "r"), b = Buffer.alloc(Math.min(statSync(file).size, 300 * RATE * BYTES)); try { readSync(fd, b, 0, b.length, 0); } finally { closeSync(fd); } return b; };
 /** Writes the track as raw 48 kHz stereo and returns the ffmpeg input for it. */
-export async function soundtrack(clips: Clip[], source: (mediaId: string) => { file: string; hasAudio: boolean }, work: string): Promise<string[]> {
+export async function soundtrack(clips: Clip[], source: (mediaId: string) => { file: string; hasAudio: boolean }, work: string, denoise?: "light" | "strong"): Promise<string[]> {
   const { spans, seconds } = spansOf(clips), files = new Map<string, { fd: number; size: number }>();
   const ffmpeg = (args: string[]) => run(ffmpegPath(), ["-v", "error", "-y", ...args], { timeout: 600_000 });
   try {
@@ -70,6 +83,8 @@ export async function soundtrack(clips: Clip[], source: (mediaId: string) => { f
       const pcm = path.join(work, `sound-${files.size}.raw`);
       // From the beginning and without the picture. A gap or late start in the recording stays where it is.
       await ffmpeg([...INPUT_GUARD, "-i", m.file, "-vn", "-map", "0:a:0", "-af", "aresample=48000:async=1:first_pts=0,aformat=sample_fmts=s16:channel_layouts=stereo", ...RAW, pcm]);
+      const floor = denoise && floorOf(as16(head(pcm)));
+      if (floor) { await ffmpeg([...RAW, "-i", pcm, "-af", quieter(denoise, floor), ...RAW, `${pcm}.quiet`]); renameSync(`${pcm}.quiet`, pcm); }
       files.set(id, { fd: openSync(pcm, "r"), size: statSync(pcm).size });
     }
     const cut = (id: string, first: number, count: number) => {

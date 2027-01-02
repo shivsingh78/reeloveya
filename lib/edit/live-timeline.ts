@@ -97,7 +97,7 @@ function translate(o: Operation, body: PlanBody, sources: Source[], media: EditM
     case "caption_add": return [{ op: "captionAdd", clip: one(o.clip).id, text: written(o.text), start: o.start, end: o.end }];
     case "graphic_style": return [{ op: "sceneStyle", clip: one(o.clip).id, hidden: o.hidden, dx: o.dx, dy: o.dy, scale: o.scale, opacity: o.opacity }];
     case "layer_add": {
-      const c = one(o.clip), { op: _op, clip: _clip, picture, under, hidden, background, crop, moves, from, volume, fade_in, fade_out, duck, ...rest } = o, plays = o.kind === "video" || o.kind === "sound";
+      const c = one(o.clip), { op: _op, clip: _clip, picture, under, hidden, background, crop, moves, from, volume, fade_in, fade_out, duck, enter, exit, mask, border, shadow, motion_blur, ...rest } = o, plays = o.kind === "video" || o.kind === "sound";
       if (o.at < c.start || o.at >= c.end) throw new AppError(`${o.at} s is outside clip ${c.id} (${c.start} to ${c.end} s)`, 422);
       const fits = (m: EditMedia) => m.name === picture && (o.kind === "image" ? m.role === "broll" && !m.probe.duration : o.kind === "video" ? (m.role === "broll" || m.role === "raw") && m.probe.duration > 0 : m.role === "music");
       const asset = o.kind === "text" ? undefined : media.find(fits) ?? (() => { throw new AppError(`There is no uploaded ${{ image: "picture", video: "video", sound: "sound" }[o.kind as "image"]} called "${picture ?? ""}"`, 422); })();
@@ -107,12 +107,13 @@ function translate(o: Operation, body: PlanBody, sources: Source[], media: EditM
       if (left < 0.2) throw new AppError(`"${asset!.name}" is only ${asset!.probe.duration.toFixed(1)} s long`, 422);
       const seconds = o.seconds ?? Math.min(left, o.kind === "sound" ? 600 : o.kind === "video" ? 5 : 3), loud = o.kind === "sound" ? volume ?? 0.6 : volume, low = duck === undefined ? 12 : duck;
       return [{ op: "layerAdd", layer: { ...rest, clip: c.id, seconds, x: o.x ?? 0.5, y: o.y ?? (o.kind === "video" ? 0.5 : 0.3), width: o.width ?? (o.kind === "text" ? 0.85 : o.kind === "video" ? 1 : 0.5), ...(asset ? { asset: asset.id } : {}), ...(under ?? o.kind === "video" ? { under: true } : {}), ...(hidden ? { hidden: true } : {}), ...(background ? { background } : {}), ...(crop ? { crop } : {}), ...(moves?.length ? { moves } : {}),
+        ...(enter ? { enter } : {}), ...(exit ? { exit } : {}), ...(mask ? { mask } : {}), ...(border ? { border } : {}), ...(shadow ? { shadow: true } : {}), ...(motion_blur ? { blur: Math.max(0.1, motion_blur) } : {}),
         ...(from ? { from } : {}), ...(loud !== undefined ? { volume: loud } : {}), ...(fade_in ? { fadeIn: fade_in } : {}), ...(fade_out ? { fadeOut: fade_out } : {}), ...(plays && loud !== undefined && low ? { duck: low } : {}) } }];
     }
     case "layer_edit": {
-      const { op: _op, layer, clip, moves, under, hidden, fade_in, fade_out, ...set } = o;
+      const { op: _op, layer, clip, moves, under, hidden, fade_in, fade_out, shadow, motion_blur, ...set } = o;
       if (o.text) written(o.text);
-      return [{ op: "layerEdit", id: layer, set: { ...set, ...(clip ? { clip: one(clip).id } : {}), ...(moves ? { moves: moves.length ? moves : null } : {}), ...(under !== undefined ? { under: under || null } : {}), ...(hidden !== undefined ? { hidden: hidden || null } : {}), ...(fade_in !== undefined ? { fadeIn: fade_in || null } : {}), ...(fade_out !== undefined ? { fadeOut: fade_out || null } : {}) } }];
+      return [{ op: "layerEdit", id: layer, set: { ...set, ...(clip ? { clip: one(clip).id } : {}), ...(moves ? { moves: moves.length ? moves : null } : {}), ...(under !== undefined ? { under: under || null } : {}), ...(hidden !== undefined ? { hidden: hidden || null } : {}), ...(fade_in !== undefined ? { fadeIn: fade_in || null } : {}), ...(fade_out !== undefined ? { fadeOut: fade_out || null } : {}), ...(shadow !== undefined ? { shadow: shadow || null } : {}), ...(motion_blur !== undefined ? { blur: motion_blur ? Math.max(0.1, motion_blur) : null } : {}) } }];
     }
     case "layer_split": return [{ op: "layerSplit", id: o.layer, at: o.at }];
     case "layer_remove": return [{ op: "layerRemove", id: o.layer }];
@@ -121,7 +122,7 @@ function translate(o: Operation, body: PlanBody, sources: Source[], media: EditM
       if (!own && !o.locked) throw new AppError("Only a person can unlock a layer, in the editor.", 403);
       return [{ op: "lock", layer: o.layer, on: o.locked }];
     case "volume": return [{ op: "volume", value: o.value, clips: many(o.clips) }];
-    case "sound": return [...(o.level !== undefined ? [{ op: "audio" as const, normalize: o.level }] : []), ...([o.volume, o.fade_in, o.fade_out].some(v => v !== undefined) ? [{ op: "sound" as const, volume: o.volume, fadeIn: o.fade_in, fadeOut: o.fade_out }] : [])];
+    case "sound": return [...(o.denoise ? [{ op: "denoise" as const, value: o.denoise }] : []), ...(o.level !== undefined ? [{ op: "audio" as const, normalize: o.level }] : []), ...([o.volume, o.fade_in, o.fade_out].some(v => v !== undefined) ? [{ op: "sound" as const, volume: o.volume, fadeIn: o.fade_in, fadeOut: o.fade_out }] : [])];
     case "music": {
       if (!o.file) return [{ op: "music", music: null }];
       const file = media.find(m => m.role === "music" && m.name === o.file) ?? (() => { throw new AppError(`There is no uploaded sound called "${o.file}"`, 422); })();
@@ -131,6 +132,12 @@ function translate(o: Operation, body: PlanBody, sources: Source[], media: EditM
     case "transition": return [{ op: "transition", type: o.type, clips: many(o.clips) }];
     case "speed": return [{ op: "speed", value: o.value, clips: many(o.clips) }];
     case "color": return [{ op: "color", preset: o.preset }];
+    case "color_table": {
+      if (!o.file) return [{ op: "lut", lut: null }];
+      const file = media.find(m => m.role === "lut" && m.name === o.file) ?? (() => { throw new AppError(`There is no uploaded colour table called "${o.file}"`, 422); })();
+      return [{ op: "lut", lut: { mediaId: file.id, strength: o.strength } }];
+    }
+    case "camera_blur": return [{ op: "cameraBlur", amount: o.amount }];
     case "aspect": return [{ op: "aspect", value: o.value }];
     case "framing": return [{ op: "framing", value: o.value, clips: many(o.clips) }];
     case "brand": return [{ op: "brand", text: o.text || null }];

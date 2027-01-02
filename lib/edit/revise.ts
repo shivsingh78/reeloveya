@@ -4,7 +4,8 @@ import { isDeepStrictEqual } from "node:util";
 import { keyword, phrases, sceneFor, trackFor, type Context } from "./director.ts";
 import { AppError } from "../store.ts";
 import { calloutsFor } from "./context.ts";
-import { cropFor, cuesFor, planDuration, place, shows, moveAt } from "./timeline.ts";
+import { cropFor, cuesFor, planDuration, place, shows } from "./timeline.ts";
+import { curveOf, divide, moveAt, pathOf } from "./motion.ts";
 import { fitTarget, sentences, type Segment, type Source } from "./select.ts";
 import { FLOATING } from "./scene-markup.ts";
 import { inRoman, linesFor, LONGEST, readable, recaption, timedWords } from "./written.ts";
@@ -38,6 +39,9 @@ export type Op =
   | { op: "zoom"; value: "none" | "punch" | "slow"; clips?: string[] }
   | { op: "speed"; value: number; clips?: string[] }
   | { op: "color"; preset: ColorPreset }
+  | { op: "lut"; lut: PlanBody["lut"] | null }
+  | { op: "cameraBlur"; amount: number }
+  | { op: "denoise"; value: "none" | "light" | "strong" }
   | { op: "aspect"; value: Aspect }
   | { op: "framing"; value: "fit" | "crop"; clips?: string[] }
   | { op: "audio"; normalize: boolean }
@@ -58,10 +62,10 @@ const round = (n: number) => Math.round(n * 1000) / 1000;
 const layerName = (e: Element) => e.kind === "text" ? `Title "${e.text}"` : { image: "Picture", video: "Video layer", sound: "Sound" }[e.kind];
 /** Which layer an operation changes. A locked layer refuses it, whoever asks. */
 const LAYER: Partial<Record<Op["op"], string>> = {
-  ...Object.fromEntries(["removeClips", "trimClip", "cutRange", "cutSource", "split", "keyframes", "move", "restore", "transition", "transitionAt", "zoom", "speed", "color", "aspect", "framing", "targetDuration", "broll"].map(o => [o, "video"])),
+  ...Object.fromEntries(["removeClips", "trimClip", "cutRange", "cutSource", "split", "keyframes", "move", "restore", "transition", "transitionAt", "zoom", "speed", "color", "lut", "cameraBlur", "aspect", "framing", "targetDuration", "broll"].map(o => [o, "video"])),
   ...Object.fromEntries(["captions", "captionText", "captionEdit", "captionAdd", "tidyCaptions", "lines"].map(o => [o, "captions"])),
   ...Object.fromEntries(["visual", "scene", "layout", "hook", "cta", "sceneStyle", "callouts"].map(o => [o, "graphics"])),
-  brand: "brand", audio: "audio", volume: "audio", sound: "audio", music: "music",
+  brand: "brand", audio: "audio", denoise: "audio", volume: "audio", sound: "audio", music: "music",
 };
 export const lockedLayer = (body: Pick<PlanBody, "locks">, o: Op): string | undefined => {
   const layer = "id" in o ? o.id : LAYER[o.op];
@@ -323,14 +327,20 @@ export function applyOps(input: PlanBody, ops: Op[], sources: Source[], about = 
     } else if (o.op === "layerSplit") {
       const list = body.elements ?? [], e = list.find(x => x.id === o.id) ?? fail(`There is no layer ${o.id}.`), placed = place(body.clips), t = shows(placed, e);
       if (!t || o.at < 0.2 || o.at > e.seconds - 0.2) return fail(`Layer ${e.id} can be divided between 0.2 and ${round(e.seconds - 0.2)} s after it appears.`);
+      if ((e.enter && e.enter.seconds > o.at) || (e.exit && e.exit.seconds > e.seconds - o.at)) fail(`Layer ${e.id} cannot be divided while it comes or goes.`);
       const host = placed.findLast(p => p.from <= t.from + o.at + 1e-6)!, moves = e.moves?.filter(m => m.at > o.at).map(m => ({ ...m, at: round(m.at - o.at) }));
+      // A movement that is cut in two keeps its curve: each half gets its part of it.
+      const full = e.moves ? pathOf(e) : [], to = full.findIndex(q => q.at > o.at + 0.001), leg = to > 0 && full[to].ease ? { curve: curveOf(full[to].ease), u: (o.at - full[to - 1].at) / (full[to].at - full[to - 1].at) } : undefined;
+      const [early, late] = leg && leg.u > 0.001 ? divide(leg.curve, leg.u) : [undefined, leg?.curve], turns = e.moves?.some(m => m.rotation !== undefined), fades = e.moves?.some(m => m.opacity !== undefined);
+      const now = (({ rotation, opacity, ...p }) => ({ ...p, ...(turns ? { rotation: round(rotation) } : {}), ...(fades ? { opacity } : {}) }))(moveAt(e, o.at));
+      if (late && moves?.[0]) moves[0].ease = late;
       if (t.from + o.at > host.from + host.length - 0.1) fail("The video has ended by then.");
       const rest: Element = { ...e, id: `e${Math.max(...list.map(x => Number(x.id.slice(1)))) + 1}`, clip: host.c.id, at: round(Math.min(host.c.end - 0.1, host.c.start + (t.from + o.at - host.from) * (host.c.speed ?? 1))), seconds: round(e.seconds - o.at),
-        ...(e.kind === "video" || e.kind === "sound" ? { from: round((e.from ?? 0) + o.at) } : {}), ...(e.moves ? { moves: [{ at: 0, ...moveAt(e, o.at) }, ...moves!] } : {}) };
-      delete rest.fadeIn;
+        ...(e.kind === "video" || e.kind === "sound" ? { from: round((e.from ?? 0) + o.at) } : {}), ...(e.moves ? { moves: [{ at: 0, ...now }, ...moves!] } : {}) };
+      delete rest.fadeIn; delete rest.enter;
       const first: Element = { ...e, seconds: round(o.at), ...(e.moves ? { moves: e.moves.filter(m => m.at <= o.at) } : {}) };
-      delete first.fadeOut;
-      if (e.moves) { if (o.at - (first.moves!.at(-1)?.at ?? 0) > 0.001) first.moves!.push({ at: round(o.at), ...moveAt(e, o.at) }); }
+      delete first.fadeOut; delete first.exit;
+      if (e.moves) { if (o.at - (first.moves!.at(-1)?.at ?? 0) > 0.001) first.moves!.push({ at: round(o.at), ...now, ...(early ? { ease: early } : {}) }); }
       body.elements = list.flatMap(x => x === e ? [first, rest] : [x]);
       changes.push(`${layerName(e)} divided`);
     } else if (o.op === "layerEdit" || o.op === "layerRemove" || o.op === "layerOrder") {
@@ -375,6 +385,15 @@ export function applyOps(input: PlanBody, ops: Op[], sources: Source[], about = 
     } else if (o.op === "color") {
       body.color = o.preset;
       changes.push(`Colour: ${o.preset}`);
+    } else if (o.op === "lut") {
+      if (o.lut) body.lut = o.lut; else delete body.lut;
+      changes.push(o.lut ? `Colour table at ${Math.round(o.lut.strength * 100)}%` : "Colour table removed");
+    } else if (o.op === "cameraBlur") {
+      if (o.amount >= 0.1) body.blur = round(o.amount); else delete body.blur;
+      changes.push(body.blur ? `Smear of the camera ${Math.round(body.blur * 100)}%` : "No smear of the camera");
+    } else if (o.op === "denoise") {
+      if (o.value === "none") delete body.audio.denoise; else body.audio.denoise = o.value;
+      changes.push(o.value === "none" ? "Noise reduction off" : `Noise reduction: ${o.value}`);
     } else if (o.op === "aspect") {
       // The same cuts in another shape: each clip is framed anew around the speaker, everything placed by hand keeps its share of the frame.
       body.aspect = o.value;

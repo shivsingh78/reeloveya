@@ -82,9 +82,9 @@ export function timelineView(db: Database, projectId: string, version = latestVe
   });
   return {
     project_id: projectId, version, ...(version !== head ? { newest_version: head } : {}), seconds: r2(planDuration(plan.clips)), stage: plan.stage,
-    captions: (({ enabled: on, ...look }) => ({ on, ...look }))(plan.captions), color: plan.color ?? "none", brand: plan.brand, end_card: plan.clips.at(-1)?.tail ? plan.cta : undefined,
-    ...(plan.elements ? { layers: plan.elements.map(({ asset, fadeIn, fadeOut, ...e }) => ({ ...e, ...(fadeIn ? { fade_in: fadeIn } : {}), ...(fadeOut ? { fade_out: fadeOut } : {}), ...(asset ? { picture: media.get(asset) } : {}) })) } : {}), ...(plan.locks ? { locked: plan.locks } : {}),
-    sound: { level: !!plan.audio.normalize, volume: plan.audio.volume ?? 1, fade_in: plan.audio.fadeIn ?? 0, fade_out: plan.audio.fadeOut ?? 0, ...(plan.audio.music ? { music: { ...plan.audio.music, mediaId: undefined, file: media.get(plan.audio.music.mediaId) } } : {}) },
+    captions: (({ enabled: on, ...look }) => ({ on, ...look }))(plan.captions), color: plan.color ?? "none", ...(plan.lut ? { color_table: { file: media.get(plan.lut.mediaId), strength: plan.lut.strength } } : {}), ...(plan.blur ? { camera_blur: plan.blur } : {}), brand: plan.brand, end_card: plan.clips.at(-1)?.tail ? plan.cta : undefined,
+    ...(plan.elements ? { layers: plan.elements.map(({ asset, fadeIn, fadeOut, blur, ...e }) => ({ ...e, ...(blur ? { motion_blur: blur } : {}), ...(fadeIn ? { fade_in: fadeIn } : {}), ...(fadeOut ? { fade_out: fadeOut } : {}), ...(asset ? { picture: media.get(asset) } : {}) })) } : {}), ...(plan.locks ? { locked: plan.locks } : {}),
+    sound: { level: !!plan.audio.normalize, denoise: plan.audio.denoise ?? "none", volume: plan.audio.volume ?? 1, fade_in: plan.audio.fadeIn ?? 0, fade_out: plan.audio.fadeOut ?? 0, ...(plan.audio.music ? { music: { ...plan.audio.music, mediaId: undefined, file: media.get(plan.audio.music.mediaId) } } : {}) },
     clips, removed: plan.removed.map(x => `${r2(x.start)}-${r2(x.end)} ${x.reason}`), can_undo: !!can.undo, can_redo: !!can.redo,
     preview: preview ? { version: preview.planVersion, up_to_date: preview.planVersion === version } : "none yet",
   };
@@ -124,7 +124,7 @@ const run: Record<ToolName, (a: Args, who: Principal, agent: string) => Promise<
         pauses: (x.pauses ?? []).filter(([s, e]) => e - s >= 0.25).map(([s, e]) => [r2(s), r2(e)]), scene_changes: x.scenes.map(r2),
         face: x.subject ? { x: r2(x.subject.cx), y: r2(x.subject.cy), size: r2(x.subject.size) } : x.subjectNote ?? "not looked for",
       })),
-      pictures: db.editMedia.filter(m => m.projectId === p.id && m.role === "broll").map(m => m.name), sounds: db.editMedia.filter(m => m.projectId === p.id && m.role === "music").map(m => ({ name: m.name, seconds: m.probe.duration })),
+      pictures: db.editMedia.filter(m => m.projectId === p.id && m.role === "broll").map(m => m.name), sounds: db.editMedia.filter(m => m.projectId === p.id && m.role === "music").map(m => ({ name: m.name, seconds: m.probe.duration })), color_tables: db.editMedia.filter(m => m.projectId === p.id && m.role === "lut").map(m => m.name),
       client_style: (k => k.style || k.examples.length || Object.keys(k.rules).length ? { version: k.style, rules: k.rules, approved_before: k.examples.map(({ project: _p, ...e }) => e), note: "How this client's videos should look, and what was approved before. Follow it unless the brief says otherwise." } : undefined)(recall(db, p, "app")),
       reference_style: mergeStyle(db.editReferences.filter(r => r.projectId === p.id)), graphics: GRAPHICS,
       limits: "No visual model has looked at the picture. Known are only the words, the pauses, scene changes and where a face is.",

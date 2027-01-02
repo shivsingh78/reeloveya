@@ -1,8 +1,9 @@
 /** The pictures, captions and graphics laid over the speaker, as one HTML page. The renderer films it and the editor
  *  shows it, so both are the same by construction. Runs in a browser too: no files, no settings, nothing from Node. */
 import { esc, FONTS } from "../render/composition.ts";
-import { FPS, frameCount, moveAt, type Overlay } from "./timeline.ts";
-import type { Clip, PlanBody, SceneSpec } from "./types.ts";
+import { EASE_JS, curveOf, enterCurve, exitCurve, moveAt, pathOf, REVEALS, smear, type Curve } from "./motion.ts";
+import { FPS, frameCount, type Overlay } from "./timeline.ts";
+import type { Clip, Element, PlanBody, Reveal, SceneSpec } from "./types.ts";
 
 /** Split layout: share of the height taken by the panel. */
 export const PANEL = 0.44;
@@ -46,10 +47,31 @@ const FAMILY = { poppins: "'RV'", noto: "'RN'" } as const;
 export interface Picture { src: string; width: number; height: number; video?: true }
 export interface Segment { clip: Clip; plan: Pick<PlanBody, "captions" | "cta" | "brand">; assets: string[]; still?: string; out?: string; overlays?: Overlay[]; pictures?: Record<string, Picture> }
 
+/** The part of a picture that is seen. A round window takes the middle square of it. */
+export function windowOf(e: Pick<Element, "crop" | "mask">, pic: { width: number; height: number }) {
+  const c = e.crop ?? { x: 0, y: 0, w: 1, h: 1 };
+  if (e.mask !== "circle") return c;
+  const side = Math.min(c.w * pic.width, c.h * pic.height), w = side / pic.width, h = side / pic.height;
+  return { x: c.x + (c.w - w) / 2, y: c.y + (c.h - h) / 2, w, h };
+}
+/** Corners, border and shadow of a picture that is so many units wide. */
+export function frameOf(e: Pick<Element, "mask" | "border" | "shadow">, wide: number): { borderRadius?: string; boxShadow?: string } {
+  const r = (n: number) => Math.round(n * 10) / 10, shadow = [...(e.border ? [`0 0 0 ${r(Math.max(wide * 0.012, 0.5))}px ${e.border}`] : []), ...(e.shadow ? [`0 ${r(wide * 0.03)}px ${r(wide * 0.09)}px #0008`] : [])];
+  return { ...(e.mask ? { borderRadius: e.mask === "circle" ? "50%" : `${r(wide * 0.06)}px` } : {}), ...(shadow.length ? { boxShadow: shadow.join(",") } : {}) };
+}
+/** A coming or going layer as CSS that follows one number, --in or --out, from 0 (away) to 1 (there). */
+function revealCss(r: Reveal, name: "--in" | "--out", U: number, V: number) {
+  const a = REVEALS[r.kind](0), b = REVEALS[r.kind](1), n = (x: number) => Math.round(x * 1e4) / 1e4, v = `var(${name})`, line = (p: number, q: number, unit = "") => `calc(${n(p)}${unit} + ${n(q - p)}${unit}*${v})`;
+  const inner = [...(a.opacity !== b.opacity ? [`opacity:${v}`] : []), ...(a.scale !== b.scale ? [`transform:scale(${line(a.scale, b.scale)})`] : []), ...(a.blur ? [`filter:blur(max(0px,${line(a.blur * Math.min(U, V), 0, "px")}))`] : []),
+    ...(a.inset ? [`clip-path:inset(${a.inset.map((x, i) => x === b.inset![i] ? `${n(x * 100)}%` : line(x * 100, b.inset![i] * 100, "%")).join(" ")})`] : []), ...(a.circle !== undefined ? [`clip-path:circle(max(0%,${line(0, 75, "%")}) at 50% 50%)`] : [])].join(";");
+  return { inner, x: a.dx ? line(a.dx * U, 0, "px") : "", y: a.dy ? line(a.dy * V, 0, "px") : "" };
+}
+
 /** One picture list per segment, then markup and timeline for the whole run. Times are in output seconds. */
 export function sceneHtml(segments: Segment[], size: { width: number; height: number }): { html: string; frames: number; parts: { fonts: string; css: string; body: string; js: string } } {
   const clips: string[] = [], js: string[] = [];
   let offset = 0, n = 0;
+  let curved = false;
   const { k, width: U, height: V, vertical, graphics: g } = stage(size), plain = (n: number) => String(Math.round(n * 1000) / 1000);
   for (const { clip: c, plan, assets, still, overlays = [], pictures = {} } of segments) {
     const speed = c.speed ?? 1, seconds = frameCount(c) / FPS, speech = (c.end - c.start) / speed, t0 = offset;
@@ -68,12 +90,44 @@ export function sceneHtml(segments: Segment[], size: { width: number; height: nu
         if (to - from < 0.01 || e.kind === "sound" || (e.kind !== "text" && !pic)) continue;
         let inner = "";
         if (e.kind !== "text") {
-          const w = e.crop ?? { x: 0, y: 0, w: 1, h: 1 }, look = `style="position:absolute;width:${plain(100 / w.w)}%;height:${plain(100 / w.h)}%;left:${plain((-100 * w.x) / w.w)}%;top:${plain((-100 * w.y) / w.h)}%"`;
-          inner = `<div style="position:relative;overflow:hidden;width:100%;aspect-ratio:${plain(w.w * pic!.width)}/${plain(w.h * pic!.height)}">${pic!.video ? `<video id="v${n}" muted playsinline src="${esc(pic!.src)}" data-start="${plain(t0 + from)}" data-duration="${plain(to - from)}" data-track-index="${n + 1}" ${look}></video>` : `<img alt=""${e.kind === "video" ? ' decoding="sync"' : ""} src="${esc(pic!.src)}" ${look}>`}</div>`;
+          const w = windowOf(e, pic!), box = frameOf(e, e.width * U), edge = `${box.borderRadius ? `;border-radius:${box.borderRadius}` : ""}${box.boxShadow ? `;box-shadow:${box.boxShadow}` : ""}`, look = `style="position:absolute;width:${plain(100 / w.w)}%;height:${plain(100 / w.h)}%;left:${plain((-100 * w.x) / w.w)}%;top:${plain((-100 * w.y) / w.h)}%"`;
+          inner = `<div style="position:relative;overflow:hidden;width:100%;aspect-ratio:${plain(w.w * pic!.width)}/${plain(w.h * pic!.height)}${edge}">${pic!.video ? `<video id="v${n}" muted playsinline src="${esc(pic!.src)}" data-start="${plain(t0 + from)}" data-duration="${plain(to - from)}" data-track-index="${n + 1}" ${look}></video>` : `<img alt=""${e.kind === "video" ? ' decoding="sync"' : ""} src="${esc(pic!.src)}" ${look}>`}</div>`;
         } else inner = `<div style="text-align:${e.align ?? "center"}"><span class="words" style="font-family:${FAMILY[e.font ?? "poppins"]};font-size:${plain((e.size ?? 0.07) * Math.min(U, V))}px;color:${e.color ?? "#ffffff"};${e.background ? `background:${e.background};` : "padding:0;text-shadow:0 3px 14px #000a;"}">${esc(e.text ?? "")}</span></div>`;
-        const id = block(t0 + from, t0 + to, "free", `<div style="width:${plain(e.width * U)}px;transform:translate(-50%,-50%) rotate(${plain(e.rotation ?? 0)}deg);opacity:${plain(e.opacity ?? 1)}"><div class="grow">${inner}</div></div>`, ` data-layer="${esc(e.id)}" style="left:${plain(e.x * U)}px;top:${plain(e.y * V)}px"`);
+        const begin = from - o.from, end = to - o.from, here = (t: number) => (t0 + o.from + t).toFixed(3);
+        // Entrance and exit, as far as they fall into this clip.
+        const comes = e.enter && begin < e.enter.seconds ? e.enter : undefined, goes = e.exit && end > e.seconds - e.exit.seconds ? e.exit : undefined;
+        const css = [...(comes ? [revealCss(comes, "--in", U, V)] : []), ...(goes ? [revealCss(goes, "--out", U, V)] : [])];
+        for (const c of css) if (c.inner) inner = `<div style="${c.inner}">${inner}</div>`;
+        const shift = (["x", "y"] as const).map(a => css.map(c => c[a]).filter(Boolean)).map(l => l.length ? `calc(${l.join(" + ")})` : "0px");
+        const path = pathOf(e), own = !!e.moves?.some(m => m.ease || m.rotation !== undefined || m.opacity !== undefined), faint = own && path.some(q => q.opacity !== path[0].opacity || q.opacity !== (e.opacity ?? 1));
+        const more = `${comes ? ";--in:0" : ""}${goes ? ";--out:1" : ""}${shift.some(x => x !== "0px") ? `;translate:${shift.join(" ")}` : ""}${e.blur ? `;filter:url(#b${n})` : ""}`, m = n;
+        const id = block(t0 + from, t0 + to, "free", `${e.blur ? `<svg width="0" height="0" style="position:absolute"><filter id="b${m}" x="-150%" y="-150%" width="400%" height="400%"><feGaussianBlur id="m${m}" stdDeviation="0 0"/></filter></svg>` : ""}<div style="width:${plain(e.width * U)}px;transform:translate(-50%,-50%) rotate(${plain(e.rotation ?? 0)}deg);opacity:${faint ? 1 : plain(e.opacity ?? 1)}"><div class="grow">${inner}</div></div>`, ` data-layer="${esc(e.id)}" style="left:${plain(e.x * U)}px;top:${plain(e.y * V)}px${more}"`);
+        /** From one state to another between two moments of the layer, along a curve. What lies outside this clip is left out, and the curve is entered midway. */
+        const go = (sel: string, from: Record<string, number | string>, to: Record<string, number | string>, a: number, b: number, c: Curve, first: boolean) => {
+          const t = Math.min(b, end);
+          if (t - Math.max(a, begin) < 0.001) return;
+          // At its very first instant GSAP shows the start of the curve, whatever the curve says. So one that is entered midway begins just before the clip.
+          const s = a < begin - 0.001 ? Math.max(a, begin - 0.002, -t0 - o.from) : Math.max(a, begin);
+          curved = true;
+          js.push(`tl.fromTo("${sel}",${JSON.stringify(from)},{...${JSON.stringify(to)},duration:${(t - s).toFixed(3)},ease:Z(${[...c, (s - a) / (b - a), (t - a) / (b - a)].map(x => Math.round(x * 1e5) / 1e5).join(",")}),immediateRender:${first}},${here(s)});`);
+        };
+        if (comes) go(`#${id}`, { "--in": 0 }, { "--in": 1 }, 0, comes.seconds, enterCurve(comes), true);
+        if (goes) go(`#${id}`, { "--out": 1 }, { "--out": 0 }, e.seconds - goes.seconds, e.seconds, exitCurve(goes), false);
+        if (own) {
+          const at = (q: (typeof path)[number] | ReturnType<typeof moveAt>): Record<string, number>[] => [{ left: Number(plain(q.x * U)), top: Number(plain(q.y * V)) }, { scale: Number(plain(q.scale)), rotation: Number(plain(q.rotation - (e.rotation ?? 0))), ...(faint ? { opacity: Number(plain(q.opacity)) } : {}) }];
+          const legs = path.slice(1).map((b, i) => ({ a: path[i], b })).filter(l => l.b.at > begin + 0.001 && l.a.at < end - 0.001);
+          if (!legs.length) [`#${id}`, `#${id} .grow`].forEach((sel, i) => js.push(`gsap.set("${sel}",${JSON.stringify(at(moveAt(e, begin))[i])});`));
+          legs.forEach(({ a, b }, i) => [`#${id}`, `#${id} .grow`].forEach((sel, j) => go(sel, at(a)[j], at(b)[j], a.at, b.at, curveOf(b.ease), !i)));
+        }
+        if (e.blur) {
+          let was = "0 0";
+          for (let f = Math.ceil((begin + o.from) * FPS - 0.01); f < (end + o.from) * FPS - 0.01; f++) {
+            const [x, y] = smear(e, f / FPS - o.from, e.blur, FPS), now = `${plain(x * U)} ${plain(y * V)}`;
+            if (now !== was) js.push(`tl.set("#m${m}",{attr:{stdDeviation:"${was = now}"}},${Math.max(0, t0 + f / FPS - 0.002).toFixed(3)});`);
+          }
+        }
         // Each leg is cut to this clip, so a layer that runs over several clips moves through them without a jump.
-        if (e.moves?.length) {
+        if (e.moves?.length && !own) {
           const marks = [from - o.from, ...e.moves.map(q => q.at).filter(t => t > from - o.from && t < to - o.from), to - o.from].map(t => ({ at: t, ...moveAt(e, t) }));
           marks.slice(1).forEach((q, i) => {
             const a = marks[i], when = (t0 + o.from + a.at).toFixed(3), time = Math.max(0.001, q.at - a.at).toFixed(3), first = i ? "immediateRender:false" : "immediateRender:true";
@@ -200,7 +254,7 @@ em{font-style:normal;color:${THEME.accent}}
   const body = `<div id="root" data-composition-id="main" data-width="${size.width}" data-height="${size.height}" data-start="0" data-duration="${total}"><div id="stage">
 ${clips.join("\n")}
 </div></div>`, script = `window.__timelines=window.__timelines||{};const tl=gsap.timeline({paused:true});
-${js.join("\n")}
+${curved ? `${EASE_JS}\n` : ""}${js.join("\n")}
 tl.to({},{duration:0},${total});window.__timelines["main"]=tl;`;
   const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=${size.width}, height=${size.height}"><style>${fonts}
 ${css}</style></head><body>

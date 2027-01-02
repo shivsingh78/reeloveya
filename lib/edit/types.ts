@@ -21,7 +21,7 @@ export interface MediaProbe {
   duration: number; width: number; height: number; fps: number; videoCodec: string; audioCodec?: string; hasAudio: boolean; container: string;
 }
 export interface EditMedia {
-  id: string; projectId: string; role: "raw" | "reference" | "broll" | "music"; name: string; file: string; sha256: string; sizeBytes: number; createdAt: string; probe: MediaProbe;
+  id: string; projectId: string; role: "raw" | "reference" | "broll" | "music" | "lut"; name: string; file: string; sha256: string; sizeBytes: number; createdAt: string; probe: MediaProbe;
 }
 export interface Word { start: number; end: number; word: string; p?: number } // p: how sure the speech model was
 export interface Transcript {
@@ -70,6 +70,10 @@ export interface SceneSpec {
   /** Set by hand. dx and dy move a floating graphic, as shares of the frame. */
   hidden?: true; dx?: number; dy?: number; scale?: number; opacity?: number;
 }
+/** How a position is reached from the one before it: a name, or the two handles of a cubic Bezier curve. */
+export type Ease = "linear" | "smooth" | "in" | "out" | "inOut" | "overshoot" | [number, number, number, number];
+/** How a layer comes or goes. left, right, top and bottom: from or to that side of the frame. */
+export interface Reveal { kind: "fade" | "pop" | "rise" | "focus" | "left" | "right" | "top" | "bottom" | "wipe" | "wipeUp" | "iris"; seconds: number; ease?: Ease }
 /** Times are in the clip's own source file. */
 export interface Callout { start: number; end: number; text: string }
 export interface Cutaway { mediaId: string; start: number; end: number }
@@ -82,7 +86,7 @@ export interface Clip {
   scene?: SceneSpec;
   tail?: number; // seconds the last frame is held, for the end card
   /** Zoom set by hand: at a source time, how close (1 is the whole frame) and the point (0 to 1) that keeps its place. */
-  keyframes?: { at: number; scale: number; x: number; y: number }[];
+  keyframes?: { at: number; scale: number; x: number; y: number; ease?: Ease }[];
   volume?: number; // 1 is as recorded
   track?: [number, number][]; // [seconds from the clip start, cropX], to follow the speaker
 }
@@ -95,7 +99,10 @@ export interface Element {
   x: number; y: number; width: number; rotation?: number; opacity?: number; under?: true; hidden?: true;
   text?: string; font?: FontName; size?: number; color?: string; background?: string; align?: "left" | "center" | "right";
   asset?: string; crop?: { x: number; y: number; w: number; h: number };
-  moves?: { at: number; x: number; y: number; scale: number }[]; // seconds from its start
+  moves?: { at: number; x: number; y: number; scale: number; rotation?: number; opacity?: number; ease?: Ease }[]; // seconds from its start
+  enter?: Reveal; exit?: Reveal;
+  /** mask round: rounded corners; circle: a round window. blur: smear while it moves, 1 for a shutter that never closes. */
+  mask?: "round" | "circle"; border?: string; shadow?: true; blur?: number;
   /** Videos and sounds: where in their file they begin, and how loud they are. volume 1 is as loud as the speech; without
    *  it a video is silent. `duck` is how many dB it stays below while someone speaks. */
   from?: number; volume?: number; fadeIn?: number; fadeOut?: number; duck?: number;
@@ -111,8 +118,11 @@ export interface PlanBody {
   elements?: Element[];
   /** Layers nobody may change until they are unlocked. */
   locks?: string[];
-  audio: { keepOriginal: true; normalize?: boolean; volume?: number; fadeIn?: number; fadeOut?: number; music?: Music };
+  audio: { keepOriginal: true; normalize?: boolean; denoise?: "light" | "strong"; volume?: number; fadeIn?: number; fadeOut?: number; music?: Music };
   color?: ColorPreset;
+  /** A colour table the person uploaded, over the whole picture. */
+  lut?: { mediaId: string; strength: number };
+  blur?: number; // smear of the camera while it zooms, as for layers
   brand?: string;
   stage?: "rough" | "edit"; // rough: cuts and framing only, approved before any composing
   cta?: { title: string; subtitle?: string };

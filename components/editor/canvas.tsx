@@ -19,7 +19,7 @@ const report=()=>{const out=[];for(const e of document.querySelectorAll("[data-l
 const parts=e.dataset.layer==="captions"?e.querySelectorAll("span"):e.dataset.layer[0]==="e"&&e.dataset.layer!=="endcard"?[e.querySelector(".words")||e.querySelector(".grow")]:e.matches(".over,.low")?e.querySelectorAll(".pill,.word,.lt"):[e];
 for(const p of parts)for(const r of p.getClientRects()){if(!r.width)continue;a=Math.min(a,r.left);b=Math.min(b,r.top);c=Math.max(c,r.right);d=Math.max(d,r.bottom)}
 if(c>a)out.push({layer:e.dataset.layer,line:Number(e.dataset.line)||undefined,x:a,y:b,w:c-a,h:d-b})}parent.postMessage({boxes:out},"*")};
-const seek=()=>{const t=window.__timelines&&window.__timelines.main;if(t)t.seek(time,false);if(!quiet)report()};
+const seek=()=>{const t=window.__timelines&&window.__timelines.main;if(t)t.seek(Math.max(time,.001),false);/* at 0 itself nothing has begun yet */if(!quiet)report()};
 addEventListener("message",e=>{if(e.source!==parent)return;const m=e.data;if(m.time!==undefined)time=m.time;quiet=!!m.quiet;
 if(m.body!==undefined){document.getElementById("css").textContent=m.css;document.getElementById("host").innerHTML=m.body;const s=document.createElement("script");s.textContent="{"+m.js+"}";document.body.append(s);s.remove();document.fonts.ready.then(seek);Promise.all([...document.images].map(i=>i.decode().catch(()=>{}))).then(seek)}seek()});
 document.fonts.load("700 20px RV").then(()=>parent.postMessage({ready:1},"*"),()=>parent.postMessage({ready:1},"*"));

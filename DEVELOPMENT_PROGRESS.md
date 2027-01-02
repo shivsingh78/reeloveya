@@ -18,9 +18,9 @@ Roadmap to an installable Windows video editor. Branch `feat/professional-ai-stu
 | Step | What | State |
 |---|---|---|
 | 1 | Workspace and timeline | Done, tested with generated footage (`3f9bd9f`) |
-| 2 | Free video and sound tracks | Done, tested with generated footage |
-| 3 | Motion engine: keyframes with easing, masks, blur, LUT, noise reduction | Next |
-| 4 | 20 or more original templates | Not started |
+| 2 | Free video and sound tracks | Done, tested with generated footage (`2d9199e`) |
+| 3 | Motion engine: keyframes with easing, masks, blur, LUT, noise reduction | Done, tested with generated footage |
+| 4 | 20 or more original templates | Next |
 | 5 | Pictures chosen by meaning, generated assets, reference styles | Not started |
 | 6 | AI Director inside the app, more MCP tools | Not started |
 | 7 | Creative quality judged apart from technical quality | Not started |
@@ -60,6 +60,26 @@ operations. A change of a layer's sound draws no picture again; a video layer re
 | Lowest free memory, two suites at once | 939 MB |
 
 Not checked: real footage, long or 4K layers, many video layers at once, PostgreSQL since this change, and nobody has listened.
+
+### Step 3: motion engine
+`lib/edit/motion.ts` holds every curve, entrance and position once; the canvas, live playback and the renderer all take them from there.
+- **Layers:** 11 ways to come and go, positions with turning, fading and their own curve (six named ones or any cubic Bezier), round
+  corners, circles, borders, shadows, and a smear while they move. Dividing a layer divides its curve.
+- **Camera:** zoom points with curves, and an optional smear. It is off by default: it adds about 1 s of work per second of zooming video
+  at 1080x1920 (3.8 s against 0.7 s for a 3 s clip).
+- **Colour tables (.cube):** read as numbers only and written anew before ffmpeg sees them, at any strength.
+- **Noise reduction:** the noise is measured in each recording. ffmpeg's filter answers 25 ms late; that is taken out.
+
+| Check | Result |
+|---|---|
+| Unit | 202 of 202, seven new: page against formula for every entrance and exit at 13 moments, also across a cut; camera filter frame by frame; generated hiss down by more than 9 dB (light) and 18 dB (strong), voice within 1 dB and not shifted |
+| Browser | 328 checks in eleven suites, 15 new (`test:motion`): canvas against finished file within 2 pixels at several moments of every effect; for soft, blurred edges their middle is compared |
+| Providers | 17 of 17, with stand-ins |
+| Old projects | All 32 stored versions and a generated old-style project: identical to before the studio tracks |
+| Lowest free memory | 1,066 MB |
+
+Found and fixed on the way: a movement running over a cut jumped back for one frame, and layers at exactly 0.0 s were missing on the canvas.
+Not checked: real recordings with real noise, colour tables from a grading program, and live playback leaves out smears and colour.
 
 ### Windows build 0.1.0 (from `625f26d`)
 - `C:\ReeloveyaBuild\release\Reeloveya-Setup-0.1.0.exe`, 384,809,936 bytes, SHA-256

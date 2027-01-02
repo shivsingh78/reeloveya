@@ -8,7 +8,8 @@ import { config } from "../env.ts";
 import { ffmpegPath, run } from "../render/probe.ts";
 import { AppError, newId, repo } from "../store.ts";
 import { AUDIO_GUARD, INPUT_GUARD } from "./media.ts";
-import { clipFilter, mediaPath, projectDir } from "./render.ts";
+import { cameraAt } from "./motion.ts";
+import { clipFilter, lutOf, mediaPath, projectDir, shutter } from "./render.ts";
 import { owned } from "./service.ts";
 import { FPS, heldAt, SIZES, stripOf, WAVE } from "./timeline.ts";
 import { planAt } from "./versions.ts";
@@ -21,14 +22,17 @@ export async function clipFrame(who: Principal, projectId: string, version: numb
   const plan = planAt(db, projectId, version), c = plan.clips.find(x => x.id === clipId), media = db.editMedia.find(m => m.id === c?.mediaId && m.projectId === projectId);
   if (!c || !media || !Number.isFinite(time)) throw new AppError("Frame not found", 404);
   const source = Math.round(Math.max(c.start, Math.min(c.end - 2 / FPS, time)) * FPS) / FPS, size = SIZES[plan.aspect];
-  const still = heldAt(c, source), { captions: _c, ...look } = still;
-  const dir = path.join(projectDir(projectId), "cache"), file = path.join(dir, `still-${createHash("sha1").update(JSON.stringify([1, media.sha256, look, size, plan.color ?? "none"])).digest("hex")}.jpg`);
+  const still = heldAt(c, source), { captions: _c, ...look } = still, keys = c.keyframes, blur = plan.blur && (keys || c.zoom === "slow") ? plan.blur : 0;
+  // With a smear the camera is taken from half a shutter before this moment to half a shutter after it.
+  if (blur) { const s = shutter(blur), step = (c.speed ?? 1) / FPS, at = (t: number) => ({ ...(keys ? cameraAt(keys, t) : heldAt(c, t).keyframes![0]), at: t }); still.keyframes = [at(source + s.from * step), at(source + s.to * step)]; }
+  const dir = path.join(projectDir(projectId), "cache"), file = path.join(dir, `still-${createHash("sha1").update(JSON.stringify([1, media.sha256, look, size, plan.color ?? "none", ...(plan.lut || blur ? [plan.lut, blur, still.keyframes] : [])])).digest("hex")}.jpg`);
   if (existsSync(file)) return file;
+  const table = await lutOf(plan, db.editMedia);
   const make = line.then(async () => {
     if (existsSync(file)) return;
     mkdirSync(dir, { recursive: true });
     const tmp = path.join(dir, `.${newId()}.jpg`);
-    await run(ffmpegPath(), ["-v", "error", "-y", "-threads", "2", "-ss", source.toFixed(3), ...INPUT_GUARD, "-i", mediaPath(media), "-filter_complex", clipFilter(still, size, 0, plan.color ?? "none").video + "[v]", "-map", "[v]", "-frames:v", "1", "-q:v", "3", tmp], { timeout: 60_000 });
+    await run(ffmpegPath(), ["-v", "error", "-y", "-threads", "2", "-ss", source.toFixed(3), ...INPUT_GUARD, "-i", mediaPath(media), "-filter_complex", clipFilter(still, size, 0, plan.color ?? "none", { lut: table, blur: blur ? { amount: blur, still: true } : undefined }).video + "[v]", "-map", "[v]", "-frames:v", "1", "-q:v", "3", tmp], { timeout: 60_000 });
     renameSync(tmp, file);
   });
   line = make.catch(() => {});

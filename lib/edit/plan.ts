@@ -1,6 +1,7 @@
 /** Editing plans. The model picks segments and style from a closed set; code owns every timestamp. */
 import { pauseCuts } from "./pauses.ts";
 import { z } from "zod";
+import { easeSchema, moveSchema, revealSchema } from "./motion-schema.ts";
 import { runTask } from "../ai/service.ts";
 import { data as block } from "../ai/prompts.ts";
 import { editingProblem, NAMES } from "../ai/registry.ts";
@@ -28,7 +29,8 @@ export const elementSchema = z.strictObject({
   text: z.string().min(1).max(200).optional(), font: font.optional(), size: z.number().min(0.02).max(0.4).optional(), color: hex.optional(), background: hex.optional(), align: align.optional(),
   asset: z.string().min(1).optional(), crop: z.strictObject({ x: share, y: share, w: z.number().min(0.05).max(1), h: z.number().min(0.05).max(1) }).refine(c => c.x + c.w <= 1.001 && c.y + c.h <= 1.001, "the crop reaches outside the picture").optional(),
   from: time.optional(), volume: z.number().min(0).max(2).optional(), fadeIn: z.number().min(0).max(10).optional(), fadeOut: z.number().min(0).max(10).optional(), duck: z.number().min(6).max(40).optional(),
-  moves: z.array(z.strictObject({ at: z.number().min(0).max(600), x: share, y: share, scale: z.number().min(0.1).max(5) })).min(1).max(20).optional(),
+  moves: z.array(moveSchema).min(1).max(20).optional(),
+  enter: revealSchema.optional(), exit: revealSchema.optional(), mask: z.enum(["round", "circle"]).optional(), border: hex.optional(), shadow: z.literal(true).optional(), blur: z.number().min(0.1).max(1).optional(),
 });
 export const planSchema = z.strictObject({
   projectId: z.string().min(1), aspect: z.enum(["9:16", "1:1", "16:9"]), sources: z.array(z.string()).min(1).max(30),
@@ -45,7 +47,7 @@ export const planSchema = z.strictObject({
     }).optional(),
     volume: z.number().min(0).max(2).optional(),
     tail: z.number().min(0).max(4).optional(),
-    keyframes: z.array(z.strictObject({ at: time, scale: z.number().min(1).max(3), x: z.number().min(0).max(1), y: z.number().min(0).max(1) })).min(1).max(20).optional(),
+    keyframes: z.array(z.strictObject({ at: time, scale: z.number().min(1).max(3), x: z.number().min(0).max(1), y: z.number().min(0).max(1), ease: easeSchema.optional() })).min(1).max(20).optional(),
     track: z.array(z.tuple([time, z.number().min(0).max(1)])).max(8).optional(),
     callout: z.strictObject({ start: time, end: time, text: z.string().min(1).max(40) }).optional(),
     broll: z.strictObject({ mediaId: z.string().min(1), start: time, end: time }).optional(),
@@ -54,9 +56,11 @@ export const planSchema = z.strictObject({
     font: font.optional(), color: hex.optional(), background: z.union([hex, z.literal("none")]).optional(), highlight: hex.optional(), scale: z.number().min(0.5).max(2).optional(), align: align.optional(), x: z.number().min(0.2).max(0.8).optional(), y: z.number().min(0.04).max(0.9).optional() }),
   elements: z.array(elementSchema).max(60).optional(),
   locks: z.array(z.string().regex(/^(video|captions|graphics|brand|audio|music|e\d{1,4})$/)).max(70).optional(),
-  audio: z.strictObject({ keepOriginal: z.literal(true), normalize: z.boolean().optional(), volume: z.number().min(0).max(2).optional(), fadeIn: z.number().min(0).max(5).optional(), fadeOut: z.number().min(0).max(5).optional(),
+  audio: z.strictObject({ keepOriginal: z.literal(true), normalize: z.boolean().optional(), denoise: z.enum(["light", "strong"]).optional(), volume: z.number().min(0).max(2).optional(), fadeIn: z.number().min(0).max(5).optional(), fadeOut: z.number().min(0).max(5).optional(),
     music: z.strictObject({ mediaId: z.string().min(1), volume: share, from: time.optional(), fadeIn: z.number().min(0).max(10).optional(), fadeOut: z.number().min(0).max(10).optional(), under: z.number().min(6).max(40) }).optional() }),
   color: z.enum(["none", "natural", "warm", "cool", "punchy"]).optional(),
+  lut: z.strictObject({ mediaId: z.string().min(1), strength: z.number().min(0.05).max(1) }).optional(),
+  blur: z.number().min(0.1).max(1).optional(),
   brand: z.string().min(1).max(40).optional(),
   stage: z.enum(["rough", "edit"]).optional(),
   cta: z.strictObject({ title: z.string().min(1).max(40), subtitle: z.string().max(40).optional() }).optional(),
@@ -107,9 +111,13 @@ export function validatePlan(plan: unknown, projectId: string, media: EditMedia[
     if (e.kind === "sound" && file?.role !== "music") bad(`layer ${e.id} uses a sound that is not in this project`);
     if ((e.kind === "video" || e.kind === "sound") && (e.from ?? 0) + e.seconds > file!.probe.duration + 0.05) bad(`layer ${e.id} plays past the end of "${file!.name}", which is ${file!.probe.duration.toFixed(1)} s long. Make it shorter or begin earlier in the file`);
     if (e.moves?.some((k, n) => n && k.at <= e.moves![n - 1].at)) bad(`the positions of layer ${e.id} are not in order`);
+    if ((e.enter?.seconds ?? 0) + (e.exit?.seconds ?? 0) > e.seconds + 0.001) bad(`layer ${e.id} stays ${e.seconds} s, which is too short for its entrance and exit`);
+    if (e.kind === "sound" && (e.enter || e.exit || e.mask || e.border || e.shadow || e.blur)) bad(`layer ${e.id} is a sound and has no look`);
+    if (e.kind === "text" && (e.mask || e.border || e.shadow)) bad(`layer ${e.id} is text; masks, borders and shadows are for pictures and videos`);
   }
   if (new Set(p.elements?.map(e => e.id)).size !== (p.elements?.length ?? 0)) bad("layer ids repeat");
   if (p.audio.music && !mine(p.audio.music.mediaId, "music")) bad("the background sound is not in this project");
+  if (p.lut && !mine(p.lut.mediaId, "lut")) bad("the colour table is not in this project");
   return p;
 }
 

@@ -1,6 +1,7 @@
 /** What an AI app may ask of the editor. Shared by the MCP bridge, which shows it, and the app, which enforces it.
  *  Times are seconds in the original footage, so they stay true however much has been cut before them. */
 import { z } from "zod";
+import { easeSchema, moveSchema, revealSchema } from "../edit/motion-schema.ts";
 import { LAYOUTS, TEMPLATES } from "../edit/types.ts";
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,40}$/);
@@ -12,7 +13,10 @@ const look = {
   x: share.optional(), y: share.optional(), width: z.number().min(0.02).max(1.5).optional(), rotation: z.number().min(-180).max(180).optional(), opacity: share.optional(),
   seconds: z.number().min(0.2).max(600).optional(), font: font.optional(), size: z.number().min(0.02).max(0.4).optional().describe("Letter height as a share of the shorter side"), color: colour.optional(), background: colour.nullable().optional(), align: align.optional(),
   crop: z.strictObject({ x: share, y: share, w: z.number().min(0.05).max(1), h: z.number().min(0.05).max(1) }).nullable().optional(), under: z.boolean().optional().describe("Beneath the graphics and captions"), hidden: z.boolean().optional(),
-  moves: z.array(z.strictObject({ at: z.number().min(0).max(600), x: share, y: share, scale: z.number().min(0.1).max(5) })).max(20).optional().describe("Positions over time, in seconds from when the layer appears. An empty list removes them"),
+  moves: z.array(moveSchema).max(20).optional().describe("Positions over time, in seconds from when the layer appears. ease says how a position is reached: a name, or [x1,y1,x2,y2] as in CSS. rotation and opacity left out: as the layer has them. An empty list removes them"),
+  enter: revealSchema.nullable().optional().describe("How it comes. left, right, top, bottom: from that side of the frame. wipe, wipeUp and iris uncover it. null: it is simply there"), exit: revealSchema.nullable().optional().describe("How it goes, in its last seconds"),
+  mask: z.enum(["round", "circle"]).nullable().optional().describe("Pictures and videos: round corners, or a round window on the middle"), border: colour.nullable().optional(), shadow: z.boolean().optional(),
+  motion_blur: z.number().min(0).max(1).optional().describe("Smear while it moves. 0.5 looks like film, 0 is none"),
 };
 const media = {
   from: at.optional().describe("Videos and sounds: the second of their own file at which they begin"), volume: z.number().min(0).max(2).optional().describe("Videos and sounds: 1 is as loud as the speech. A video is silent unless given one"),
@@ -27,8 +31,8 @@ export const operation = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("remove"), clips: z.array(clip).min(1).max(80) }),
   z.strictObject({ op: z.literal("move"), clip, to: z.number().int().min(1).max(80) }).describe("to: the new position, counted from 1"),
   z.strictObject({ op: z.literal("zoom"), value: z.enum(["none", "slow", "punch"]), clips }).describe("slow: gentle push in. punch: closer framing for the whole clip. none: also removes keyframes"),
-  z.strictObject({ op: z.literal("zoom_keyframes"), clip, keyframes: z.array(z.strictObject({ at, scale: z.number().min(1).max(3), x: z.number().min(0).max(1).optional(), y: z.number().min(0).max(1).optional() })).max(20) })
-    .describe("Zoom over time, eased. scale 1 is the whole frame. x and y (0 to 1) name the point that keeps its place; left out, the speaker's face. An empty list removes them"),
+  z.strictObject({ op: z.literal("zoom_keyframes"), clip, keyframes: z.array(z.strictObject({ at, scale: z.number().min(1).max(3), x: z.number().min(0).max(1).optional(), y: z.number().min(0).max(1).optional(), ease: easeSchema.optional() })).max(20) })
+    .describe("Zoom over time. ease says how a keyframe is reached; left out, smoothly. scale 1 is the whole frame. x and y (0 to 1) name the point that keeps its place; left out, the speaker's face. An empty list removes them"),
   z.strictObject({ op: z.literal("captions"), enabled: z.boolean().optional(), position: z.enum(["top", "middle", "bottom"]).optional(), size: z.enum(["medium", "large"]).optional(), animation: z.enum(["none", "rise", "word"]).optional(),
     font: font.nullable().optional(), color: colour.nullable().optional(), background: z.union([colour, z.literal("none")]).nullable().optional(), highlight: colour.nullable().optional(), scale: z.number().min(0.5).max(2).nullable().optional(), align: align.nullable().optional(),
     x: z.number().min(0.2).max(0.8).nullable().optional(), y: z.number().min(0.04).max(0.9).nullable().optional() }).describe("Look and place of all captions. x is the middle and y the top, as shares of the frame, and replace position. null returns to the standard look"),
@@ -42,7 +46,7 @@ export const operation = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("layer_order"), layer, to: z.number().int().min(1).max(60) }).describe("1 is at the back"),
   z.strictObject({ op: z.literal("lock"), layer: z.string().regex(/^(video|captions|graphics|brand|audio|music|e\d{1,4})$/), locked: z.boolean() }).describe("A locked layer refuses changes. Only a person can unlock one"),
   z.strictObject({ op: z.literal("volume"), value: z.number().min(0).max(2), clips }).describe("1 is as recorded"),
-  z.strictObject({ op: z.literal("sound"), volume: z.number().min(0).max(2).optional(), fade_in: z.number().min(0).max(5).optional(), fade_out: z.number().min(0).max(5).optional(), level: z.boolean().optional().describe("Bring the voice to -14 LUFS") }).describe("The sound of the whole video"),
+  z.strictObject({ op: z.literal("sound"), volume: z.number().min(0).max(2).optional(), fade_in: z.number().min(0).max(5).optional(), fade_out: z.number().min(0).max(5).optional(), level: z.boolean().optional().describe("Bring the voice to -14 LUFS"), denoise: z.enum(["none", "light", "strong"]).optional().describe("Takes steady noise such as a fan or hiss out of the recording") }).describe("The sound of the whole video"),
   z.strictObject({ op: z.literal("music"), file: z.string().max(120).describe("Name of an uploaded sound. Empty removes it"), volume: share.default(0.5), from: at.optional().describe("Where in the sound file to begin"), fade_in: z.number().min(0).max(10).default(1), fade_out: z.number().min(0).max(10).default(2), under: z.number().min(6).max(40).default(18).describe("How many dB it stays below the voice while someone speaks") }).describe("Background sound the user uploaded and may use"),
   z.strictObject({ op: z.literal("caption_text"), from: z.string().min(1).max(90), to: z.string().min(1).max(90) }).describe("Correct misheard words. from: exactly as a caption shows them"),
   z.strictObject({
@@ -53,6 +57,8 @@ export const operation = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("transition"), type: z.enum(["cut", "fade", "crossfade"]), clips }),
   z.strictObject({ op: z.literal("speed"), value: z.number().min(0.75).max(2), clips }),
   z.strictObject({ op: z.literal("color"), preset: z.enum(["none", "natural", "warm", "cool", "punchy"]) }),
+  z.strictObject({ op: z.literal("color_table"), file: z.string().max(120).describe("Name of an uploaded .cube file. Empty removes it"), strength: z.number().min(0.05).max(1).default(1) }).describe("A colour table (LUT) over the whole picture, after the colour preset"),
+  z.strictObject({ op: z.literal("camera_blur"), amount: z.number().min(0).max(1) }).describe("Smear of the picture while the camera zooms. 0.5 looks like film, 0 is none. Zooming clips take longer to render"),
   z.strictObject({ op: z.literal("aspect"), value: z.enum(["9:16", "1:1", "16:9"]) }).describe("The shape of the video. Every clip is framed anew around the speaker"),
   z.strictObject({ op: z.literal("framing"), value: z.enum(["fit", "crop"]), clips }),
   z.strictObject({ op: z.literal("brand"), text: z.string().max(40) }).describe("Small name in the corner. Empty removes it"),

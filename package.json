@@ -29,6 +29,7 @@
     "test:ai": "node tests/e2e-ai.mjs",
     "test:studio": "node tests/e2e-studio.mjs",
     "test:tracks": "node tests/e2e-tracks.mjs",
+    "test:motion": "node tests/e2e-motion.mjs",
     "test:editor:manual": "node tests/e2e-manual.mjs",
     "test:ollama:mock": "node tests/e2e-ollama.mjs",
     "test:ollama": "REAL_OLLAMA=1 node tests/e2e-ollama.mjs"

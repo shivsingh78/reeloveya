@@ -2,7 +2,8 @@
 import { useEffect, useState } from "react";
 import { CAPTION_SIZE, FLOATING } from "@/lib/edit/scene-markup";
 import { place, shows, type Placed } from "@/lib/edit/timeline";
-import type { EditMedia, EditPlan, Element, FontName } from "@/lib/edit/types";
+import { curveOf } from "@/lib/edit/motion";
+import type { Ease, EditMedia, EditPlan, Element, FontName, Reveal } from "@/lib/edit/types";
 import type { Operation } from "@/lib/mcp/editor-schema";
 import type { Edits } from "./use-edits";
 import type { Selection } from "./layers";
@@ -38,6 +39,24 @@ function Words({ label, value, max, disabled, type, send }: { label: string; val
     <textarea aria-label={label} className="field" rows={2} maxLength={max} value={value} disabled={disabled} onChange={e => type(e.target.value.replace(/\n/g, " "))} onBlur={send} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); send(); } }} /></label>;
 }
 const Group = ({ title, children }: { title: string; children: React.ReactNode }) => <div className="space-y-2 border-t border-line pt-3 first:border-0 first:pt-0"><h4 className="text-xs font-medium text-mute">{title}</h4>{children}</div>;
+/** How something gets from one place to the next. A curve of one's own is kept as it is. */
+const EASES: ["linear" | "smooth" | "in" | "out" | "inOut" | "overshoot", string][] = [["linear", "Even"], ["smooth", "Smooth"], ["in", "Slow start"], ["out", "Slow end"], ["inOut", "Slow start and end"], ["overshoot", "Beyond and back"]];
+function Curve({ label, value, standard, disabled, set }: { label: string; value?: Ease; standard: "linear" | "smooth"; disabled: boolean; set: (e: Ease) => void }) {
+  const own = Array.isArray(value), c = curveOf(value, standard), [text, setText] = useState<string>();
+  const done = () => { const n = text?.split(/[\s,]+/).filter(Boolean).map(Number); setText(undefined); if (n?.length === 4 && n.every(Number.isFinite)) set(n.map((v, i) => i % 2 ? Math.max(-3, Math.min(4, v)) : Math.max(0, Math.min(1, v))) as Ease); };
+  return <div className="flex items-end gap-2">
+    <svg viewBox="-4 -12 48 64" className="h-10 w-8 shrink-0 rounded border border-line" aria-hidden><path d={`M0 40 C${c[0] * 40} ${40 - c[1] * 40} ${c[2] * 40} ${40 - c[3] * 40} 40 0`} fill="none" stroke="currentColor" strokeWidth="3" /></svg>
+    <Choice label={label} value={own ? "own" : value as string ?? standard} options={[...EASES, ["own", "Own curve"]] as [string, string][]} disabled={disabled} set={v => set(v === "own" ? curveOf(value, standard).map(r3) as Ease : v as Ease)} />
+    {own && <label className="block min-w-0 flex-1"><span className="mb-1 block text-xs text-mute">x1, y1, x2, y2</span><input className="field tabular-nums" value={text ?? c.join(", ")} disabled={disabled} onChange={e => setText(e.target.value)} onBlur={done} onKeyDown={e => { if (e.key === "Enter") done(); }} /></label>}
+  </div>;
+}
+const REVEALED: [Reveal["kind"], string][] = [["fade", "Fade"], ["pop", "Pop"], ["rise", "Rise"], ["focus", "Out of focus"], ["left", "Left side"], ["right", "Right side"], ["top", "Top"], ["bottom", "Bottom"], ["wipe", "Wipe"], ["wipeUp", "Wipe up"], ["iris", "Growing circle"]];
+function Comes({ label, value, longest, disabled, set }: { label: string; value?: Reveal; longest: number; disabled: boolean; set: (r: Reveal | null) => void }) {
+  return <div className="space-y-2"><div className="grid grid-cols-2 gap-2">
+    <Choice label={label} value={value?.kind ?? "none"} options={[["none", "Simply there"], ...REVEALED] as [string, string][]} disabled={disabled || longest < 0.1} set={k => set(k === "none" ? null : { ...value, kind: k as Reveal["kind"], seconds: value?.seconds ?? r2(Math.min(0.5, longest)) })} />
+    {value && <Num label="Takes" unit="s" value={value.seconds} min={0.1} max={Math.min(3, longest)} disabled={disabled} set={seconds => set({ ...value, seconds })} />}
+  </div></div>;
+}
 const ALIGN: ["left" | "center" | "right", string][] = [["left", "Left"], ["center", "Centre"], ["right", "Right"]];
 
 export function Inspector({ plan, media, at, selection, onSelect, edits, disabled, onSeek }: { plan: EditPlan; media: Omit<EditMedia, "file">[]; at: { p: Placed; time: number }; selection: Selection; onSelect: (s: Selection) => void; edits: Edits; disabled: boolean; onSeek: (t: number) => void }) {
@@ -132,8 +151,22 @@ export function Inspector({ plan, media, at, selection, onSelect, edits, disable
         <div className="grid grid-cols-2 gap-2"><Num label="Appears" unit="s of footage" value={e.at} min={home.start} max={home.end - 0.1} disabled={off} set={v => set({ at: r3(v) })} /><Num label="Stays" unit="s" value={e.seconds} min={0.2} max={plays ? r3(whole - (e.from ?? 0)) : 600} disabled={off} set={seconds => set({ seconds })} />{plays && <Num label="Begins in its file" unit="s" value={e.from ?? 0} min={0} max={Math.max(0, r3(whole - e.seconds))} disabled={off} set={v => set({ from: r3(v) })} />}</div>
         <button type="button" className="btn" disabled={off || since < 0.2 || since > e.seconds - 0.2} onClick={() => void run({ op: "layer_split", layer: e.id, at: since })}>Divide at the playhead</button>
       </Group>
+      {e.kind !== "sound" && <Group title="Coming and going">
+        <Comes label="Comes" value={e.enter} longest={r2(e.seconds - (e.exit?.seconds ?? 0))} disabled={off} set={enter => set({ enter })} />
+        <Comes label="Goes" value={e.exit} longest={r2(e.seconds - (e.enter?.seconds ?? 0))} disabled={off} set={exit => set({ exit })} />
+      </Group>}
+      {(e.kind === "image" || e.kind === "video") && <Group title="Frame">
+        <div className="grid grid-cols-2 gap-2"><Choice label="Shape" value={e.mask ?? "none"} options={[["none", "As it is"], ["round", "Round corners"], ["circle", "Circle"]]} disabled={off} set={v => set({ mask: v === "none" ? null : v })} /><Colour label="Border" value={e.border} standard="#ffffff" clear="None" disabled={off} set={border => set({ border })} /></div>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!e.shadow} disabled={off} onChange={x => set({ shadow: x.target.checked })} />Shadow</label>
+      </Group>}
       {e.kind !== "sound" && <Group title="Movement">
+        <Range label="Smear while it moves" value={e.blur ?? 0} min={0} max={1} step={0.1} disabled={off} set={motion_blur => set({ motion_blur })} />
         {e.moves?.map((m, i) => <div key={i} className="flex items-end gap-2"><Num label="At (s)" value={m.at} min={0} max={e.seconds} disabled={off} set={v => set({ moves: e.moves!.map((k, n) => n === i ? { ...k, at: v } : k).sort((a, b) => a.at - b.at) })} /><Num label="X %" value={m.x * 100} min={0} max={100} step={1} disabled={off} set={v => set({ moves: e.moves!.map((k, n) => n === i ? { ...k, x: v / 100 } : k) })} /><Num label="Y %" value={m.y * 100} min={0} max={100} step={1} disabled={off} set={v => set({ moves: e.moves!.map((k, n) => n === i ? { ...k, y: v / 100 } : k) })} /><Num label="Size" value={m.scale} min={0.1} max={5} disabled={off} set={v => set({ moves: e.moves!.map((k, n) => n === i ? { ...k, scale: v } : k) })} /><button type="button" className="btn" aria-label={`Remove position ${i + 1}`} disabled={off} onClick={() => set({ moves: e.moves!.filter((_, n) => n !== i) })}>×</button></div>)}
+        {e.moves && here && (() => { const i = e.moves.findIndex(m => m.at >= since - 0.02), n = i < 0 ? e.moves.length - 1 : i, m = e.moves[n], put = (o: object) => set({ moves: e.moves!.map((k, x) => x === n ? { ...k, ...o } : k) });
+          return <div className="space-y-2 rounded-md border border-line p-2"><p className="text-xs">Position {n + 1}, at {m.at} s</p>
+            <Curve label="How it gets there" value={m.ease} standard="linear" disabled={off} set={ease => put({ ease })} />
+            <Range label="Turned" value={m.rotation ?? e.rotation ?? 0} min={-360} max={360} step={1} show={v => `${v}°`} disabled={off} set={rotation => put({ rotation })} />
+            <Range label="Opacity there" value={m.opacity ?? e.opacity ?? 1} min={0} max={1} disabled={off} set={opacity => put({ opacity })} /></div>; })()}
         <button type="button" className="btn" disabled={off || !here} onClick={() => mark(e)}>Add a position at this moment</button>
       </Group>}
       <button type="button" className="btn" disabled={off} onClick={() => run({ op: "layer_remove", layer: e.id }).then(ok => ok && onSelect({ kind: "none" }))}>Remove this layer</button>
@@ -147,6 +180,7 @@ export function Inspector({ plan, media, at, selection, onSelect, edits, disable
       <Range label={`Volume of scene ${num}`} value={clip.volume ?? 1} min={0} max={2} step={0.05} disabled={off} set={value => stage({ op: "volume", value, clips: [clip.id] })} />
       <div className="grid grid-cols-2 gap-2"><Num label="Fade in" unit="s" value={a.fadeIn ?? 0} min={0} max={5} disabled={off} set={v => set({ fade_in: v })} /><Num label="Fade out" unit="s" value={a.fadeOut ?? 0} min={0} max={5} disabled={off} set={v => set({ fade_out: v })} /></div>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!a.normalize} disabled={off} onChange={e => set({ level: e.target.checked })} />Even out the loudness</label>
+      <Choice label="Take out steady noise" value={a.denoise ?? "none"} options={[["none", "No"], ["light", "Light"], ["strong", "Strong"]]} disabled={off} set={denoise => set({ denoise })} />
       <p className="text-xs text-mute">Sound is heard in the rendered preview.</p>
     </>;
   } else if (selection.kind === "music") {
@@ -189,6 +223,8 @@ export function Inspector({ plan, media, at, selection, onSelect, edits, disable
       <Group title="Zoom">
         <Choice label="Zoom" value={keys.length ? "own" : clip.zoom} options={[["none", "None"], ["slow", "Slow push in"], ["punch", "Closer"], ...(keys.length ? [["own", "Set by hand"]] as ["own", string][] : [])]} disabled={off} set={value => { if (value !== "own") void run({ op: "zoom", value, clips: [clip.id] }); }} />
         {keys.map((k, i) => <div key={i} className="flex items-end gap-2"><Num label="At (s)" value={k.at} min={clip.start} max={clip.end} step={0.05} disabled={off} set={v => setKeys(keys.map((x, n) => n === i ? { ...x, at: r3(v) } : x).sort((a, b) => a.at - b.at))} /><Num label="Size" value={k.scale} min={1} max={3} disabled={off} set={scale => setKeys(keys.map((x, n) => n === i ? { ...x, scale } : x))} /><Num label="X %" value={k.x * 100} min={0} max={100} step={1} disabled={off} set={v => setKeys(keys.map((x, n) => n === i ? { ...x, x: v / 100 } : x))} /><Num label="Y %" value={k.y * 100} min={0} max={100} step={1} disabled={off} set={v => setKeys(keys.map((x, n) => n === i ? { ...x, y: v / 100 } : x))} /><button type="button" className="btn" aria-label={`Remove zoom point ${i + 1}`} disabled={off} onClick={() => setKeys(keys.filter((_, n) => n !== i))}>×</button></div>)}
+        {keys.length > 1 && (() => { const i = keys.findIndex((k, n) => n && k.at >= source - 0.02), n = i < 0 ? keys.length - 1 : i; return <Curve label={`How zoom point ${n + 1} is reached`} value={keys[n].ease} standard="smooth" disabled={off} set={ease => setKeys(keys.map((k, x) => x === n ? { ...k, ease } : k))} />; })()}
+        <Range label="Smear while the camera zooms" value={plan.blur ?? 0} min={0} max={1} step={0.1} disabled={off} set={amount => stage({ op: "camera_blur", amount })} />
         <button type="button" className="btn" disabled={off || keys.length >= 20 || keys.some(k => Math.abs(k.at - source) < 0.05)} onClick={() => setKeys([...keys, { at: source, scale: keys.findLast(k => k.at < source)?.scale ?? 1.2, x: 0.5, y: 0.4 }].sort((a, b) => a.at - b.at))}>Add a zoom point at this moment</button>
       </Group>
       <Group title="Add to this scene">
